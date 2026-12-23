@@ -7,6 +7,7 @@ import { AudioManager } from './game/audio';
 import { CANVAS_HEIGHT, CANVAS_WIDTH, type GameMode, type HudSnapshot } from './game/config';
 import { GameEngine } from './game/engine';
 import { CanvasRenderer } from './game/renderer';
+import { observeResize } from './game/observeResize';
 import { GameStorage } from './game/storage';
 
 function toLogicalCoords(
@@ -67,7 +68,12 @@ export function App() {
     const audio = new AudioManager(storage.isMuted());
     audioRef.current = audio;
 
-    const renderer = new CanvasRenderer(canvas);
+    let renderer: CanvasRenderer;
+    try {
+      renderer = new CanvasRenderer(canvas);
+    } catch {
+      return; // No 2D context: keep the menus usable instead of crashing.
+    }
     const engine = new GameEngine({ renderer, audio, storage });
     engineRef.current = engine;
 
@@ -92,11 +98,12 @@ export function App() {
     };
 
     updateSize();
-    const ro = new ResizeObserver(updateSize);
-    if (stageWrapRef.current) ro.observe(stageWrapRef.current);
+    const stopObserving = stageWrapRef.current
+      ? observeResize(stageWrapRef.current, updateSize)
+      : () => undefined;
 
     return () => {
-      ro.disconnect();
+      stopObserving();
       unsubscribe();
       engine.destroy();
       engineRef.current = null;

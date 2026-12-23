@@ -1,7 +1,8 @@
-const CACHE_NAME = 'dino-drop-v1';
+const CACHE_NAME = 'dino-drop-v2';
 const CORE_ASSETS = [
   './',
   './index.html',
+  './boot-guard.js',
   './manifest.webmanifest',
   './apple-touch-icon.png',
   './icon-192.png',

@@ -18,6 +18,8 @@ html, body, #root {
   margin: 0;
   padding: 0;
   width: 100%;
+  height: 100%;
+  height: 100vh;
   height: 100dvh;
   overflow: hidden;
   touch-action: none;
@@ -37,13 +39,18 @@ html, body, #root {
 .app-root {
   position: relative;
   width: 100%;
+  height: 100%;
+  height: 100vh;
   height: 100dvh;
   overflow: hidden;
 }
 
 .hidden-stage {
   position: absolute;
-  inset: 0;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
   visibility: hidden;
   pointer-events: none;
 }
@@ -51,13 +58,18 @@ html, body, #root {
 .visible-stage {
   position: relative;
   width: 100%;
+  height: 100%;
+  height: 100vh;
   height: 100dvh;
 }
 
 /* ===== Title Screen ===== */
 .title-screen {
   position: absolute;
-  inset: 0;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -72,7 +84,10 @@ html, body, #root {
 
 .jungle-backdrop {
   position: absolute;
-  inset: 0;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
   width: 100%;
   height: 100%;
   z-index: 0;
@@ -325,6 +340,8 @@ html, body, #root {
 .game-layout {
   position: relative;
   width: 100%;
+  height: 100%;
+  height: 100vh;
   height: 100dvh;
   display: flex;
   flex-direction: column;
@@ -337,7 +354,10 @@ html, body, #root {
 
 .game-bg-gradient {
   position: absolute;
-  inset: 0;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
   z-index: 0;
   background: linear-gradient(180deg, #1E88E5 0%, #4FC3F7 38%, #A7F3D0 72%, #1B5E20 100%);
 }
@@ -451,7 +471,10 @@ canvas {
 
 .evo-ring-track {
   position: absolute;
-  inset: 14%;
+  top: 14%;
+  right: 14%;
+  bottom: 14%;
+  left: 14%;
   border-radius: 50%;
   border: 2px dashed rgba(120, 53, 15, 0.25);
 }
@@ -869,7 +892,10 @@ canvas {
 /* ===== Modals (Sticker Book, Pause, Game Over) ===== */
 .modal-backdrop {
   position: fixed;
-  inset: 0;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
   z-index: 20;
   background: rgba(15, 23, 42, 0.58);
   display: flex;
@@ -900,6 +926,8 @@ canvas {
 /* Sticker Book */
 .sticker-modal {
   width: min(900px, 95vw);
+  max-height: 100%;
+  max-height: 88vh;
   max-height: 88dvh;
   background: var(--hud-parchment);
   border: 6px solid var(--hud-wood);
@@ -1253,4 +1281,58 @@ canvas {
   .big-play-btn {
     animation: none;
   }
+}
+
+/* Boot / crash fallback panel (also used by public/boot-guard.js before React loads) */
+.boot-error {
+  position: fixed;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  z-index: 9999;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  background: #0F2922;
+  color: #FFFBEB;
+  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  text-align: center;
+}
+
+.boot-error-card {
+  max-width: 520px;
+  padding: 24px 28px;
+  border-radius: 24px;
+  background: #FFFBEB;
+  color: #1C1917;
+  border: 5px solid #78350F;
+  box-shadow: 0 8px 0 #451A03;
+}
+
+.boot-error-card h1 {
+  margin: 0 0 12px;
+  font-size: 26px;
+}
+
+.boot-error-message {
+  margin: 0 0 18px;
+  font-size: 16px;
+  line-height: 1.4;
+  word-wrap: break-word;
+  overflow-wrap: break-word;
+}
+
+.boot-error-button {
+  min-width: 140px;
+  min-height: 52px;
+  padding: 10px 24px;
+  border: none;
+  border-radius: 999px;
+  background: #22C55E;
+  color: #FFFFFF;
+  font-size: 20px;
+  font-weight: 800;
+  box-shadow: 0 5px 0 #15803D;
 }
