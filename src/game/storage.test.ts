@@ -20,6 +20,8 @@ describe('storage persistence & validation', () => {
       bestScoreTRex: 0,
       unlockedTiers: [],
       muted: false,
+      selectedBiome: 'sunny',
+      bestScoresByBiome: {},
     });
 
     const malformed = new GameStorage(createMemoryBackend({ [STORAGE_KEY]: '{not-json' }));
@@ -28,6 +30,8 @@ describe('storage persistence & validation', () => {
       bestScoreTRex: 0,
       unlockedTiers: [],
       muted: false,
+      selectedBiome: 'sunny',
+      bestScoresByBiome: {},
     });
   });
 
@@ -43,6 +47,8 @@ describe('storage persistence & validation', () => {
       bestScoreTRex: 412,
       unlockedTiers: [1, 5, 11],
       muted: true,
+      selectedBiome: 'sunny',
+      bestScoresByBiome: {},
     });
 
     const negativeScore = sanitizeSaveData({ bestScoreTRex: -50, muted: 'yes' });

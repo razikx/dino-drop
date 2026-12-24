@@ -2,8 +2,134 @@ export type GameMode = 'hatchling' | 'trex';
 export type GamePhase = 'TITLE' | 'PLAYING' | 'PAUSED' | 'FINALE' | 'GAME_OVER';
 export type InputMode = 'AIMING' | 'TARGETING_METEOR';
 export type DinoFaceState = 'idle' | 'blink' | 'dropping' | 'nervous' | 'happy_merge' | 'sticker_boop';
+export type BiomeId = 'sunny' | 'glacier' | 'swamp' | 'volcano';
+export type SpecialKind = 'none' | 'rainbow' | 'golden';
 
-// Logical geometry: 420x540 physics playfield inside 456x648 canvas (90px rail + 18px stone/bamboo frame)
+export interface DropPiece {
+  tier: number; // 1..5 for 'none' | 'golden'; 0 sentinel for 'rainbow'
+  special: SpecialKind;
+}
+
+export const BIOME_ORDER: readonly BiomeId[] = ['sunny', 'glacier', 'swamp', 'volcano'] as const;
+
+export interface BiomeConfig {
+  id: BiomeId;
+  name: string;
+  icon: string;
+  tag: string;
+  gravityScale: number;
+  restitution: number;
+  friction: number;
+  frictionAir: number;
+  tremorIntervalMs: number | null;
+  tremorTelegraphMs: number;
+  ambientKind: 'none' | 'snow' | 'fireflies' | 'embers';
+  palette: {
+    skyTop: string;
+    skyBottom: string;
+    frameOuter: string;
+    frameInner: string;
+    tankBackdrop: string;
+    accentGlow: string;
+  };
+}
+
+export const BIOME_CONFIGS: Readonly<Record<BiomeId, BiomeConfig>> = {
+  sunny: {
+    id: 'sunny',
+    name: 'Sunny',
+    icon: '🌴',
+    tag: 'Classic',
+    gravityScale: 1.0,
+    restitution: 0.22,
+    friction: 0.09,
+    frictionAir: 0.008,
+    tremorIntervalMs: null,
+    tremorTelegraphMs: 0,
+    ambientKind: 'none',
+    palette: {
+      skyTop: '#1E88E5',
+      skyBottom: '#FEF08A',
+      frameOuter: '#64748B',
+      frameInner: '#D97706',
+      tankBackdrop: 'rgba(255, 251, 235, 0.86)',
+      accentGlow: '#F59E0B',
+    },
+  },
+  glacier: {
+    id: 'glacier',
+    name: 'Glacier',
+    icon: '❄️',
+    tag: 'Slippery',
+    gravityScale: 1.05,
+    restitution: 0.25,
+    friction: 0.015,
+    frictionAir: 0.004,
+    tremorIntervalMs: null,
+    tremorTelegraphMs: 0,
+    ambientKind: 'snow',
+    palette: {
+      skyTop: '#0C4A6E',
+      skyBottom: '#E0F2FE',
+      frameOuter: '#0284C7',
+      frameInner: '#7DD3FC',
+      tankBackdrop: 'rgba(240, 249, 255, 0.88)',
+      accentGlow: '#38BDF8',
+    },
+  },
+  swamp: {
+    id: 'swamp',
+    name: 'Swamp',
+    icon: '🐸',
+    tag: 'Bouncy',
+    gravityScale: 0.96,
+    restitution: 0.56,
+    friction: 0.11,
+    frictionAir: 0.009,
+    tremorIntervalMs: null,
+    tremorTelegraphMs: 0,
+    ambientKind: 'fireflies',
+    palette: {
+      skyTop: '#052E16',
+      skyBottom: '#A3E635',
+      frameOuter: '#365314',
+      frameInner: '#65A30D',
+      tankBackdrop: 'rgba(247, 254, 231, 0.86)',
+      accentGlow: '#84CC16',
+    },
+  },
+  volcano: {
+    id: 'volcano',
+    name: 'Volcano',
+    icon: '🌋',
+    tag: 'Tremors',
+    gravityScale: 1.12,
+    restitution: 0.24,
+    friction: 0.1,
+    frictionAir: 0.008,
+    tremorIntervalMs: 18000,
+    tremorTelegraphMs: 2500,
+    ambientKind: 'embers',
+    palette: {
+      skyTop: '#450A0A',
+      skyBottom: '#FDBA74',
+      frameOuter: '#292524',
+      frameInner: '#EA580C',
+      tankBackdrop: 'rgba(255, 247, 237, 0.85)',
+      accentGlow: '#F97316',
+    },
+  },
+};
+
+export function isBiomeId(value: unknown): value is BiomeId {
+  return typeof value === 'string' && BIOME_ORDER.indexOf(value as BiomeId) !== -1;
+}
+
+export function getBiomeConfig(id: BiomeId): BiomeConfig {
+  return BIOME_CONFIGS[id] ?? BIOME_CONFIGS.sunny;
+}
+
+// Logical geometry: 420x540 physics playfield inside 456x648 canvas (90px rail + 18px frame)
 export const PLAYFIELD_WIDTH = 420;
 export const PLAYFIELD_HEIGHT = 540;
 export const RAIL_HEIGHT = 90;
@@ -39,6 +165,15 @@ export const COMBO_WINDOW_MS = 1200;
 export const METEOR_SCORE_STEP = 400;
 export const SUPERNOVA_BONUS = 500;
 export const OPENING_DROP_COUNT = 5;
+
+// v2 Mystery Egg & Volcano Tremor constants
+export const RAINBOW_RADIUS = 22;
+export const MINI_SUPERNOVA_BONUS = 250;
+export const MYSTERY_CHANCE = 0.08;
+export const MYSTERY_PITY_LIMIT = 16;
+export const TREMOR_GRACE_MS = 600;
+export const TREMOR_MAX_VX = 6.5;
+export const TREMOR_MAX_VY = 7.0;
 
 export const RUMBLE_TREX_CHARGES = 3;
 export const RUMBLE_TREX_LOCK_MS = 1500;
@@ -148,8 +283,7 @@ export const DINO_TIERS: readonly DinoTierConfig[] = [
     primaryColor: '#F43F80',
     bellyColor: '#FFE4E6',
     outlineColor: '#881337',
-    accentColor: '#FDA4AF',
-    secondaryAccent: '#FFFBEB',
+    accentColor: '#FDE047',
     spawnWeight: 0,
   },
   {
@@ -158,10 +292,10 @@ export const DINO_TIERS: readonly DinoTierConfig[] = [
     radius: 94,
     mergeScore: 45,
     primaryColor: '#2563EB',
-    bellyColor: '#BFDBFE',
+    bellyColor: '#DBEAFE',
     outlineColor: '#1E3A8A',
-    accentColor: '#FBBF24',
-    secondaryAccent: '#FFFBEB',
+    accentColor: '#FFFBEB',
+    secondaryAccent: '#60A5FA',
     spawnWeight: 0,
   },
   {
@@ -169,10 +303,10 @@ export const DINO_TIERS: readonly DinoTierConfig[] = [
     name: 'Brachiosaurus',
     radius: 108,
     mergeScore: 55,
-    primaryColor: '#059669',
-    bellyColor: '#A7F3D0',
-    outlineColor: '#064E3B',
-    accentColor: '#34D399',
+    primaryColor: '#0D9488',
+    bellyColor: '#CCFBF1',
+    outlineColor: '#134E4A',
+    accentColor: '#A7F3D0',
     spawnWeight: 0,
   },
   {
@@ -194,16 +328,26 @@ export function getTierConfig(tier: number): DinoTierConfig {
   return DINO_TIERS[clamped - 1];
 }
 
+export function getPieceRadius(piece: DropPiece): number {
+  return piece.special === 'rainbow' ? RAINBOW_RADIUS : getTierConfig(piece.tier).radius;
+}
+
 export interface HudSnapshot {
   mode: GameMode;
   phase: GamePhase;
   inputMode: InputMode;
+  biome: BiomeId;
   score: number;
   bestScore: number;
+  biomeBestScore: number;
+  bestScoresByBiome: Partial<Record<BiomeId, number>>;
   isNewBest: boolean;
+  isNewBiomeBest: boolean;
   highestTierThisRun: number;
   nextTier: number;
+  nextSpecial: SpecialKind;
   activeTier: number;
+  activeSpecial: SpecialKind;
   canSwap: boolean;
   rumbleCharges: number; // T-Rex: 0..3; Hatchling: -1 (infinite)
   rumbleCooldownSec: number;
@@ -220,6 +364,7 @@ export interface HudSnapshot {
 export interface RenderDino {
   id: number;
   tier: number;
+  special: SpecialKind;
   x: number;
   y: number;
   angle: number;
@@ -301,9 +446,12 @@ export interface RenderState {
   mode: GameMode;
   phase: GamePhase;
   inputMode: InputMode;
+  biome: BiomeId;
+  tremorTelegraphProgress: number; // 0..1 during Volcano Pit 2.5s warning window
   aimX: number;
   aimVelocityX: number;
   activeTier: number;
+  activeSpecial: SpecialKind;
   showActiveDino: boolean;
   dropCooldownProgress: number; // 0..1 (1 = ready)
   dinos: RenderDino[];
@@ -328,4 +476,6 @@ export interface SaveData {
   bestScoreTRex: number;
   unlockedTiers: number[];
   muted: boolean;
+  selectedBiome: BiomeId;
+  bestScoresByBiome: Partial<Record<BiomeId, number>>;
 }

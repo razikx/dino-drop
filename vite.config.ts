@@ -15,5 +15,15 @@ const bootGuard = {
 export default defineConfig({
   base: '/dino-drop/',
   plugins: [react(), bootGuard],
-  build: { target: ['es2019', 'safari13'] },
+  build: {
+    target: ['es2019', 'safari13'],
+    rollupOptions: {
+      output: {
+        manualChunks: {
+          react: ['react', 'react-dom'],
+          matter: ['matter-js'],
+        },
+      },
+    },
+  },
 });

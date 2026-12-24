@@ -6,9 +6,6 @@ import {
   DANGER_LIMIT_MS,
   DANGER_LINE_Y,
   DINO_DENSITY,
-  DINO_FRICTION,
-  DINO_FRICTION_AIR,
-  DINO_RESTITUTION,
   DINO_TIERS,
   DROP_COOLDOWN_MS,
   DROP_SPAWN_Y,
@@ -19,20 +16,33 @@ import {
   MAX_SUB_STEPS,
   MAX_TIER,
   METEOR_SCORE_STEP,
+  MINI_SUPERNOVA_BONUS,
+  MYSTERY_CHANCE,
+  MYSTERY_PITY_LIMIT,
   OPENING_DROP_COUNT,
   PLAYFIELD_HEIGHT,
   PLAYFIELD_OFFSET_X,
   PLAYFIELD_OFFSET_Y,
   PLAYFIELD_WIDTH,
+  RAINBOW_RADIUS,
   RUMBLE_DURATION_MS,
   RUMBLE_HATCHLING_COOLDOWN_MS,
   RUMBLE_TREX_CHARGES,
   RUMBLE_TREX_LOCK_MS,
   SPAWN_GRACE_MS,
   SUPERNOVA_BONUS,
+  TREMOR_GRACE_MS,
+  TREMOR_MAX_VX,
+  TREMOR_MAX_VY,
   WALL_THICKNESS,
+  getBiomeConfig,
+  getPieceRadius,
   getTierConfig,
+  isBiomeId,
+  type BiomeConfig,
+  type BiomeId,
   type DinoFaceState,
+  type DropPiece,
   type FloatingText,
   type GameMode,
   type GamePhase,
@@ -44,6 +54,7 @@ import {
   type RenderState,
   type RescueBird,
   type ShockwaveRing,
+  type SpecialKind,
   type VolcanoSmoke,
 } from './config';
 import { GameStorage } from './storage';
@@ -52,9 +63,15 @@ export interface RendererLike {
   render(state: RenderState): void;
 }
 
+export interface MysterySpawnState {
+  dropsSinceMystery: number;
+  lastSpawnedWasMystery: boolean;
+}
+
 interface DinoMeta {
   body: Matter.Body;
   tier: number;
+  special: SpecialKind;
   droppedAt: number;
   hasCollided: boolean;
   scaleX: number;
@@ -69,7 +86,6 @@ interface DinoMeta {
 interface MergePair {
   bodyA: Matter.Body;
   bodyB: Matter.Body;
-  tier: number;
 }
 
 export interface EngineOptions {
@@ -79,8 +95,7 @@ export interface EngineOptions {
   rng?: () => number;
 }
 
-export function pickWeightedTier(dropCount: number, rng: () => number): number {
-  const maxTier = dropCount < OPENING_DROP_COUNT ? 3 : 5;
+function pickWeightedTierUpTo(maxTier: number, rng: () => number): number {
   let totalWeight = 0;
   for (let i = 0; i < maxTier; i++) {
     totalWeight += DINO_TIERS[i].spawnWeight;
@@ -91,6 +106,55 @@ export function pickWeightedTier(dropCount: number, rng: () => number): number {
     if (roll <= 0) return DINO_TIERS[i].tier;
   }
   return 1;
+}
+
+export function pickWeightedTier(dropCount: number, rng: () => number): number {
+  const maxTier = dropCount < OPENING_DROP_COUNT ? 3 : 5;
+  return pickWeightedTierUpTo(maxTier, rng);
+}
+
+// Pure deterministic Mystery Egg spawner: opening guard, no back-to-back, 16-drop pity
+export function pickNextPiece(
+  dropIndex: number,
+  state: MysterySpawnState,
+  rng: () => number,
+): { piece: DropPiece; nextState: MysterySpawnState } {
+  if (dropIndex < OPENING_DROP_COUNT) {
+    return {
+      piece: { tier: pickWeightedTier(dropIndex, rng), special: 'none' },
+      nextState: { dropsSinceMystery: 0, lastSpawnedWasMystery: false },
+    };
+  }
+
+  if (state.lastSpawnedWasMystery) {
+    return {
+      piece: { tier: pickWeightedTier(dropIndex, rng), special: 'none' },
+      nextState: {
+        dropsSinceMystery: state.dropsSinceMystery + 1,
+        lastSpawnedWasMystery: false,
+      },
+    };
+  }
+
+  const hitPity = state.dropsSinceMystery >= MYSTERY_PITY_LIMIT - 1;
+  if (hitPity || rng() < MYSTERY_CHANCE) {
+    const isRainbow = rng() < 0.5;
+    const piece: DropPiece = isRainbow
+      ? { tier: 0, special: 'rainbow' }
+      : { tier: pickWeightedTierUpTo(4, rng), special: 'golden' };
+    return {
+      piece,
+      nextState: { dropsSinceMystery: 0, lastSpawnedWasMystery: true },
+    };
+  }
+
+  return {
+    piece: { tier: pickWeightedTier(dropIndex, rng), special: 'none' },
+    nextState: {
+      dropsSinceMystery: state.dropsSinceMystery + 1,
+      lastSpawnedWasMystery: false,
+    },
+  };
 }
 
 export class GameEngine {
@@ -111,15 +175,18 @@ export class GameEngine {
   private visualTimeMs = 0;
 
   private mode: GameMode = 'trex';
+  private biome: BiomeId = 'sunny';
   private phase: GamePhase = 'TITLE';
   private inputMode: InputMode = 'AIMING';
 
   private score = 0;
   private isNewBest = false;
+  private isNewBiomeBest = false;
   private highestTierThisRun = 1;
   private dropCount = 0;
-  private activeTier = 1;
-  private nextTier = 2;
+  private activePiece: DropPiece = { tier: 1, special: 'none' };
+  private nextPiece: DropPiece = { tier: 2, special: 'none' };
+  private mysteryState: MysterySpawnState = { dropsSinceMystery: 0, lastSpawnedWasMystery: false };
   private swappedThisDrop = false;
   private dropLockedUntilMs = 0;
 
@@ -134,6 +201,9 @@ export class GameEngine {
   private dangerSecondsReported: number | null = null;
   private offendingBodyId: number | null = null;
   private rescueGraceUntilMs = 0;
+
+  private tremorElapsedMs = 0;
+  private tremorGraceUntilMs = 0;
 
   private rumbleCharges = RUMBLE_TREX_CHARGES;
   private rumbleReadyAtMs = 0;
@@ -170,24 +240,26 @@ export class GameEngine {
     this.audio = options.audio;
     this.storage = options.storage;
     this.rng = options.rng ?? Math.random;
+    this.biome = this.storage.getSelectedBiome();
 
     if (typeof window !== 'undefined' && typeof window.matchMedia === 'function') {
       this.reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     }
 
-    this.matterEngine = this.createMatterWorld('trex');
+    this.matterEngine = this.createMatterWorld('trex', getBiomeConfig(this.biome));
   }
 
-  private createMatterWorld(mode: GameMode): Matter.Engine {
+  private createMatterWorld(mode: GameMode, biomeCfg: BiomeConfig): Matter.Engine {
+    const baseGravity = mode === 'hatchling' ? GRAVITY_HATCHLING : GRAVITY_TREX;
     const engine = Matter.Engine.create({
-      gravity: { x: 0, y: mode === 'hatchling' ? GRAVITY_HATCHLING : GRAVITY_TREX, scale: 0.001 },
+      gravity: { x: 0, y: baseGravity * biomeCfg.gravityScale, scale: 0.001 },
     });
 
     // 80px-thick invisible static walls flush outside [0..420] x [0..540] prevent high-pressure wall clipping
     const wallOpts: Matter.IChamferableBodyDefinition = {
       isStatic: true,
-      friction: DINO_FRICTION,
-      restitution: DINO_RESTITUTION,
+      friction: biomeCfg.friction,
+      restitution: biomeCfg.restitution,
       label: 'wall',
     };
     const wallHeight = PLAYFIELD_HEIGHT + WALL_THICKNESS + 90;
@@ -261,6 +333,21 @@ export class GameEngine {
     }
   }
 
+  getBiome(): BiomeId {
+    return this.biome;
+  }
+
+  setBiome(biome: BiomeId): void {
+    if (!isBiomeId(biome)) return;
+    this.biome = biome;
+    this.storage.setSelectedBiome(biome);
+    this.emitHud();
+  }
+
+  getWorldGravityY(): number {
+    return this.matterEngine.gravity.y;
+  }
+
   getHudSnapshot(): HudSnapshot {
     const rumbleMsLeft = Math.max(0, this.rumbleReadyAtMs - this.simTimeMs);
     const rumbleCooldownSec = Math.ceil(rumbleMsLeft / 1000);
@@ -278,12 +365,18 @@ export class GameEngine {
       mode: this.mode,
       phase: this.phase,
       inputMode: this.inputMode,
+      biome: this.biome,
       score: this.score,
       bestScore: this.storage.getBestScore(),
+      biomeBestScore: this.storage.getBiomeBestScore(this.biome),
+      bestScoresByBiome: this.storage.getBestScoresByBiome(),
       isNewBest: this.isNewBest,
+      isNewBiomeBest: this.isNewBiomeBest,
       highestTierThisRun: this.highestTierThisRun,
-      nextTier: this.nextTier,
-      activeTier: this.activeTier,
+      nextTier: this.nextPiece.tier,
+      nextSpecial: this.nextPiece.special,
+      activeTier: this.activePiece.tier,
+      activeSpecial: this.activePiece.special,
       canSwap:
         this.phase === 'PLAYING' &&
         this.inputMode === 'AIMING' &&
@@ -304,19 +397,23 @@ export class GameEngine {
 
   private hasMeteorTargets(): boolean {
     for (const meta of this.dinos.values()) {
-      if (meta.tier <= 3) return true;
+      if (meta.special !== 'rainbow' && meta.tier <= 3) return true;
     }
     return false;
   }
 
-  start(mode: GameMode): void {
+  start(mode: GameMode, biome?: BiomeId): void {
+    if (biome && isBiomeId(biome)) {
+      this.biome = biome;
+      this.storage.setSelectedBiome(biome);
+    }
     this.mode = mode;
     this.phase = 'PLAYING';
     this.inputMode = 'AIMING';
 
     Matter.Events.off(this.matterEngine, 'collisionStart');
     Matter.Engine.clear(this.matterEngine);
-    this.matterEngine = this.createMatterWorld(mode);
+    this.matterEngine = this.createMatterWorld(mode, getBiomeConfig(this.biome));
     this.dinos.clear();
     this.pendingRemoval.clear();
     this.mergeQueue = [];
@@ -325,10 +422,16 @@ export class GameEngine {
     this.simTimeMs = 0;
     this.score = 0;
     this.isNewBest = false;
+    this.isNewBiomeBest = false;
     this.highestTierThisRun = 1;
     this.dropCount = 0;
-    this.activeTier = pickWeightedTier(0, this.rng);
-    this.nextTier = pickWeightedTier(1, this.rng);
+    this.mysteryState = { dropsSinceMystery: 0, lastSpawnedWasMystery: false };
+    const first = pickNextPiece(0, this.mysteryState, this.rng);
+    this.activePiece = first.piece;
+    const second = pickNextPiece(1, first.nextState, this.rng);
+    this.nextPiece = second.piece;
+    this.mysteryState = second.nextState;
+
     this.swappedThisDrop = false;
     this.dropLockedUntilMs = 0;
     this.aimX = PLAYFIELD_WIDTH / 2;
@@ -342,6 +445,9 @@ export class GameEngine {
     this.dangerSecondsReported = null;
     this.offendingBodyId = null;
     this.rescueGraceUntilMs = 0;
+
+    this.tremorElapsedMs = 0;
+    this.tremorGraceUntilMs = 0;
 
     this.rumbleCharges = mode === 'hatchling' ? -1 : RUMBLE_TREX_CHARGES;
     this.rumbleReadyAtMs = 0;
@@ -363,12 +469,14 @@ export class GameEngine {
     this.shakeRemainingMs = 0;
     this.supernovaFlashAlpha = 0;
 
-    this.registerTierSeen(this.activeTier);
+    if (this.activePiece.special !== 'rainbow') {
+      this.registerTierSeen(this.activePiece.tier);
+    }
     this.emitHud();
   }
 
   restart(): void {
-    this.start(this.mode);
+    this.start(this.mode, this.biome);
   }
 
   pause(): void {
@@ -435,6 +543,8 @@ export class GameEngine {
       this.emitHud();
     }
 
+    this.updateVolcanoTremor(dtMs);
+
     this.pendingRemoval.clear();
     Matter.Engine.update(this.matterEngine, dtMs);
     this.drainMergeQueue();
@@ -451,6 +561,58 @@ export class GameEngine {
     if (this.newlyUnlockedTier !== null && this.simTimeMs >= this.newlyUnlockedClearAtMs) {
       this.newlyUnlockedTier = null;
       this.emitHud();
+    }
+  }
+
+  private updateVolcanoTremor(dtMs: number): void {
+    const biomeCfg = getBiomeConfig(this.biome);
+    if (biomeCfg.tremorIntervalMs === null) return;
+
+    this.tremorElapsedMs += dtMs;
+    if (this.tremorElapsedMs >= biomeCfg.tremorIntervalMs) {
+      this.tremorElapsedMs = 0;
+      this.triggerVolcanoTremor();
+    }
+  }
+
+  private triggerVolcanoTremor(): void {
+    this.audio.playTremor();
+    this.triggerShake(6, 280);
+    this.tremorGraceUntilMs = this.simTimeMs + TREMOR_GRACE_MS;
+
+    let idx = 0;
+    for (const meta of this.dinos.values()) {
+      if (meta.body.isStatic) continue;
+      // Depth-scaled upward nudge ensures dinos near/above DANGER_LINE_Y get zero upward launch
+      const depthFactor = Math.max(
+        0,
+        Math.min(1, (meta.body.position.y - (DANGER_LINE_Y + 36)) / 180),
+      );
+      const dvx = (idx % 2 === 0 ? 1 : -1) * (1.2 + this.rng() * 0.8);
+      const dvy = -(1.4 + this.rng() * 1.4) * depthFactor;
+      const vx = Math.max(-TREMOR_MAX_VX, Math.min(TREMOR_MAX_VX, meta.body.velocity.x + dvx));
+      const vy = Math.max(-TREMOR_MAX_VY, Math.min(TREMOR_MAX_VY, meta.body.velocity.y + dvy));
+      Matter.Body.setVelocity(meta.body, { x: vx, y: vy });
+      idx++;
+    }
+
+    for (const cornerX of [36, PLAYFIELD_WIDTH - 36]) {
+      for (let i = 0; i < 4; i++) {
+        this.particles.push({
+          x: cornerX,
+          y: PLAYFIELD_HEIGHT - 6,
+          vx: (cornerX < PLAYFIELD_WIDTH / 2 ? 1 : -1) * (30 + this.rng() * 70),
+          vy: -(50 + this.rng() * 90),
+          size: 4 + this.rng() * 4,
+          color: i % 2 === 0 ? '#F97316' : '#FDE047',
+          alpha: 0.95,
+          life: 0,
+          maxLife: 420,
+          shape: 'circle',
+          rotation: 0,
+          vRot: 0,
+        });
+      }
     }
   }
 
@@ -483,14 +645,21 @@ export class GameEngine {
         }
       }
 
-      if (metaA && metaB && metaA.tier === metaB.tier) {
-        // Double-merge guard: skip if either body is already queued this tick
-        if (this.pendingRemoval.has(bodyA.id) || this.pendingRemoval.has(bodyB.id)) {
-          continue;
+      if (metaA && metaB) {
+        const isRainbowPair = metaA.special === 'rainbow' || metaB.special === 'rainbow';
+        const isSameTier =
+          metaA.special !== 'rainbow' &&
+          metaB.special !== 'rainbow' &&
+          metaA.tier === metaB.tier;
+
+        if (isRainbowPair || isSameTier) {
+          if (this.pendingRemoval.has(bodyA.id) || this.pendingRemoval.has(bodyB.id)) {
+            continue;
+          }
+          this.pendingRemoval.add(bodyA.id);
+          this.pendingRemoval.add(bodyB.id);
+          this.mergeQueue.push({ bodyA, bodyB });
         }
-        this.pendingRemoval.add(bodyA.id);
-        this.pendingRemoval.add(bodyB.id);
-        this.mergeQueue.push({ bodyA, bodyB, tier: metaA.tier });
       }
     }
   }
@@ -502,21 +671,111 @@ export class GameEngine {
     this.mergeQueue = [];
     let hudDirty = false;
 
-    for (const { bodyA, bodyB, tier } of pairs) {
-      if (!this.dinos.has(bodyA.id) || !this.dinos.has(bodyB.id)) continue;
+    for (const { bodyA, bodyB } of pairs) {
+      const metaA = this.dinos.get(bodyA.id);
+      const metaB = this.dinos.get(bodyB.id);
+      if (!metaA || !metaB) continue;
 
       const mx = (bodyA.position.x + bodyB.position.x) / 2;
       const my = (bodyA.position.y + bodyB.position.y) / 2;
 
-      this.removeDinoBody(bodyA);
-      this.removeDinoBody(bodyB);
-
-          if (this.simTimeMs - this.lastMergeAtMs <= COMBO_WINDOW_MS) {
+      if (this.simTimeMs - this.lastMergeAtMs <= COMBO_WINDOW_MS) {
         this.comboCount += 1;
       } else {
         this.comboCount = 1;
       }
       this.lastMergeAtMs = this.simTimeMs;
+
+      // Case 1: Rainbow + Rainbow -> Tier 4 or 5
+      if (metaA.special === 'rainbow' && metaB.special === 'rainbow') {
+        this.removeDinoBody(bodyA);
+        this.removeDinoBody(bodyB);
+
+        const spawnedTier = this.rng() < 0.5 ? 4 : 5;
+        const nextCfg = getTierConfig(spawnedTier);
+        const clampedX = Math.max(nextCfg.radius + 2, Math.min(PLAYFIELD_WIDTH - nextCfg.radius - 2, mx));
+        const clampedY = Math.max(nextCfg.radius, Math.min(PLAYFIELD_HEIGHT - nextCfg.radius - 2, my));
+
+        const mergedMeta = this.spawnDinoBody(spawnedTier, clampedX, clampedY, {
+          hasCollided: true,
+          isMerged: true,
+          special: 'none',
+        });
+        this.applyMergeShockwave(mergedMeta.body, nextCfg.radius);
+
+        const earned = nextCfg.mergeScore * this.comboCount;
+        this.addScore(earned);
+        this.registerTierSeen(spawnedTier);
+        this.audio.playRainbowMerge();
+        this.spawnRainbowMergeFx(clampedX, clampedY, nextCfg.radius, earned, '🌈 WILDCARD MERGE!');
+        hudDirty = true;
+        continue;
+      }
+
+      // Case 2: Rainbow + Regular or Golden Dino
+      if (metaA.special === 'rainbow' || metaB.special === 'rainbow') {
+        const rainbowMeta = metaA.special === 'rainbow' ? metaA : metaB;
+        const dinoMeta = metaA.special === 'rainbow' ? metaB : metaA;
+
+        // Tier 11 King T-Rex Mini-Supernova: remove ONLY Rainbow Egg, keep King T-Rex alive
+        if (dinoMeta.tier >= MAX_TIER) {
+          this.removeDinoBody(rainbowMeta.body);
+          this.addScore(MINI_SUPERNOVA_BONUS);
+          this.audio.playRainbowMerge();
+          this.triggerShake(6, 260);
+          this.spawnRainbowMergeFx(
+            rainbowMeta.body.position.x,
+            rainbowMeta.body.position.y,
+            RAINBOW_RADIUS * 1.4,
+            MINI_SUPERNOVA_BONUS,
+            '🌟 SUPER NOVA +250!',
+          );
+          hudDirty = true;
+          continue;
+        }
+
+        this.removeDinoBody(bodyA);
+        this.removeDinoBody(bodyB);
+
+        const nextTier = dinoMeta.tier + 1;
+        const nextCfg = getTierConfig(nextTier);
+        const clampedX = Math.max(nextCfg.radius + 2, Math.min(PLAYFIELD_WIDTH - nextCfg.radius - 2, mx));
+        const clampedY = Math.max(nextCfg.radius, Math.min(PLAYFIELD_HEIGHT - nextCfg.radius - 2, my));
+
+        const mergedMeta = this.spawnDinoBody(nextTier, clampedX, clampedY, {
+          hasCollided: true,
+          isMerged: true,
+          special: 'none',
+        });
+        this.applyMergeShockwave(mergedMeta.body, nextCfg.radius);
+
+        const goldenMult = dinoMeta.special === 'golden' ? 2 : 1;
+        const earned = nextCfg.mergeScore * this.comboCount * goldenMult;
+        this.addScore(earned);
+        this.registerTierSeen(nextTier);
+        this.audio.playRainbowMerge();
+        this.spawnRainbowMergeFx(
+          clampedX,
+          clampedY,
+          nextCfg.radius,
+          earned,
+          goldenMult === 2 ? '✨ 2× WILDCARD!' : '🌈 WILDCARD MERGE!',
+        );
+
+        if (nextTier >= 7 || this.comboCount >= 3) {
+          this.triggerVolcanoReaction(nextCfg.primaryColor);
+        }
+        hudDirty = true;
+        continue;
+      }
+
+      // Case 3: Standard or Golden matching-tier merge
+      const tier = metaA.tier;
+      const hasGolden = metaA.special === 'golden' || metaB.special === 'golden';
+      const goldenMult = hasGolden ? 2 : 1;
+
+      this.removeDinoBody(bodyA);
+      this.removeDinoBody(bodyB);
 
       if (tier >= MAX_TIER) {
         this.triggerSupernova(mx, my);
@@ -532,16 +791,22 @@ export class GameEngine {
       const mergedMeta = this.spawnDinoBody(nextTier, clampedX, clampedY, {
         hasCollided: true,
         isMerged: true,
+        special: 'none',
       });
       this.applyMergeShockwave(mergedMeta.body, nextCfg.radius);
 
       const basePoints = getTierConfig(tier).mergeScore;
-      const earned = basePoints * this.comboCount;
+      const earned = basePoints * this.comboCount * goldenMult;
       this.addScore(earned);
       this.registerTierSeen(nextTier);
 
-      this.audio.playMerge(nextTier, this.comboCount);
-      this.spawnMergeFx(clampedX, clampedY, nextCfg, earned, this.comboCount);
+      if (hasGolden) {
+        this.audio.playGoldenMerge();
+        this.spawnGoldenMergeFx(clampedX, clampedY, nextCfg.radius, earned, this.comboCount);
+      } else {
+        this.audio.playMerge(nextTier, this.comboCount);
+        this.spawnMergeFx(clampedX, clampedY, nextCfg, earned, this.comboCount);
+      }
 
       if (nextTier >= 7 || this.comboCount >= 3) {
         this.triggerVolcanoReaction(nextCfg.primaryColor);
@@ -552,6 +817,115 @@ export class GameEngine {
     if (hudDirty) {
       this.emitHud();
     }
+  }
+
+  private spawnRainbowMergeFx(
+    x: number,
+    y: number,
+    radius: number,
+    earned: number,
+    bannerText: string,
+  ): void {
+    const pastel = ['#FDA4AF', '#FDBA74', '#FDE047', '#86EFAC', '#93C5FD', '#D8B4FE'];
+    for (let i = 0; i < 18; i++) {
+      const angle = (Math.PI * 2 * i) / 18 + (this.rng() - 0.5) * 0.25;
+      const speed = 120 + this.rng() * 150;
+      this.particles.push({
+        x,
+        y,
+        vx: Math.cos(angle) * speed,
+        vy: Math.sin(angle) * speed - 50,
+        size: 5 + this.rng() * 4.5,
+        color: pastel[i % pastel.length],
+        alpha: 1,
+        life: 0,
+        maxLife: 560,
+        shape: 'star',
+        rotation: this.rng() * Math.PI * 2,
+        vRot: (this.rng() - 0.5) * 8,
+      });
+    }
+
+    this.shockwaves.push({
+      x,
+      y,
+      startR: radius * 0.5,
+      endR: radius * 2.2,
+      life: 0,
+      maxLife: 320,
+      color: '#C084FC',
+    });
+
+    this.floatingTexts.push({
+      x: Math.max(105, Math.min(PLAYFIELD_WIDTH - 105, x)),
+      y: Math.max(70, y - radius * 0.6),
+      text: bannerText,
+      subText: '+' + earned,
+      color: '#FDE047',
+      life: 0,
+      maxLife: 980,
+      isCombo: true,
+      isBanner: true,
+    });
+  }
+
+  private spawnGoldenMergeFx(
+    x: number,
+    y: number,
+    radius: number,
+    earned: number,
+    combo: number,
+  ): void {
+    const golds = ['#FACC15', '#FEF08A', '#F59E0B', '#FFFBEB'];
+    for (let i = 0; i < 20; i++) {
+      const angle = (Math.PI * 2 * i) / 20 + (this.rng() - 0.5) * 0.25;
+      const speed = 130 + this.rng() * 150;
+      this.particles.push({
+        x,
+        y,
+        vx: Math.cos(angle) * speed,
+        vy: Math.sin(angle) * speed - 55,
+        size: 5 + this.rng() * 4.5,
+        color: golds[i % golds.length],
+        alpha: 1,
+        life: 0,
+        maxLife: 580,
+        shape: i % 3 === 0 ? 'circle' : 'star',
+        rotation: this.rng() * Math.PI * 2,
+        vRot: (this.rng() - 0.5) * 8,
+      });
+    }
+
+    this.shockwaves.push({
+      x,
+      y,
+      startR: radius * 0.5,
+      endR: radius * 2.0,
+      life: 0,
+      maxLife: 280,
+      color: '#FACC15',
+    });
+    this.shockwaves.push({
+      x,
+      y,
+      startR: radius * 0.8,
+      endR: radius * 2.5,
+      life: 0,
+      maxLife: 380,
+      color: '#FEF08A',
+    });
+
+    this.floatingTexts.push({
+      x: Math.max(105, Math.min(PLAYFIELD_WIDTH - 105, x)),
+      y: Math.max(70, y - radius * 0.6),
+      text: '✨ 2× GOLDEN MERGE!',
+      subText: combo >= 2 ? '+' + earned + ' (x' + combo + '!)' : '+' + earned,
+      color: '#FEF08A',
+      life: 0,
+      maxLife: 980,
+      isCombo: true,
+      isBanner: true,
+    });
   }
 
   private triggerSupernova(mx: number, my: number): void {
@@ -607,7 +981,7 @@ export class GameEngine {
       x: PLAYFIELD_WIDTH / 2,
       y: Math.max(120, Math.min(PLAYFIELD_HEIGHT - 120, my)),
       text: 'KING SUPERNOVA!',
-      subText: `+${SUPERNOVA_BONUS}`,
+      subText: '+' + SUPERNOVA_BONUS,
       color: '#FACC15',
       life: 0,
       maxLife: 1300,
@@ -636,8 +1010,13 @@ export class GameEngine {
 
   private addScore(points: number): void {
     this.score += points;
-    if (this.mode === 'trex' && this.storage.updateBestScore(this.score)) {
-      this.isNewBest = true;
+    if (this.mode === 'trex') {
+      if (this.storage.updateBestScore(this.score)) {
+        this.isNewBest = true;
+      }
+      if (this.storage.updateBiomeBestScore(this.biome, this.score)) {
+        this.isNewBiomeBest = true;
+      }
     }
     while (this.score >= this.nextMeteorThreshold) {
       this.meteorCharges += 1;
@@ -646,6 +1025,7 @@ export class GameEngine {
   }
 
   private registerTierSeen(tier: number): void {
+    if (tier < 1 || tier > MAX_TIER) return;
     if (tier > this.highestTierThisRun) {
       this.highestTierThisRun = tier;
     }
@@ -656,7 +1036,9 @@ export class GameEngine {
   }
 
   private updateDangerTimer(dtMs: number): void {
-    if (this.simTimeMs < this.rescueGraceUntilMs) return;
+    if (this.simTimeMs < this.rescueGraceUntilMs || this.simTimeMs < this.tremorGraceUntilMs) {
+      return;
+    }
     let highestOffender: DinoMeta | null = null;
     let minTopY = Infinity;
 
@@ -664,7 +1046,7 @@ export class GameEngine {
       const graceExpired = meta.hasCollided || this.simTimeMs - meta.droppedAt >= SPAWN_GRACE_MS;
       if (!graceExpired) continue;
 
-      const r = getTierConfig(meta.tier).radius;
+      const r = getPieceRadius({ tier: meta.tier, special: meta.special });
       const topY = meta.body.position.y - r;
       if (topY <= DANGER_LINE_Y && topY < minTopY) {
         minTopY = topY;
@@ -700,12 +1082,13 @@ export class GameEngine {
   }
 
   private triggerHatchlingRescue(): void {
-    const candidates = Array.from(this.dinos.values()).filter((m) => m.tier <= 2);
+    const candidates = Array.from(this.dinos.values()).filter(
+      (m) => m.special !== 'rainbow' && m.tier <= 2,
+    );
     candidates.sort((a, b) => a.tier - b.tier || a.body.position.y - b.body.position.y);
 
     let targets = candidates.slice(0, 5);
     if (targets.length === 0) {
-      // Fallback: pick 3 smallest lowest-tier dinos so Hatchling rescue never deadlocks
       const all = Array.from(this.dinos.values()).sort(
         (a, b) => a.tier - b.tier || a.body.position.y - b.body.position.y,
       );
@@ -721,7 +1104,7 @@ export class GameEngine {
         startX: -60 - idx * 45,
         endX: PLAYFIELD_WIDTH + 80,
         y: Math.max(20, Math.min(260, y - 30)),
-        carriedTier: meta.tier,
+        carriedTier: meta.special === 'rainbow' ? 1 : meta.tier,
         life: 0,
         maxLife: 1050,
       });
@@ -763,11 +1146,15 @@ export class GameEngine {
     this.dangerSecondsReported = null;
     this.offendingBodyId = null;
 
-    if (this.mode === 'trex' && this.storage.updateBestScore(this.score)) {
-      this.isNewBest = true;
+    if (this.mode === 'trex') {
+      if (this.storage.updateBestScore(this.score)) {
+        this.isNewBest = true;
+      }
+      if (this.storage.updateBiomeBestScore(this.biome, this.score)) {
+        this.isNewBiomeBest = true;
+      }
     }
 
-    // Pop dinos sequentially from bottom to top into celebratory confetti
     this.finaleQueue = Array.from(this.dinos.values()).sort(
       (a, b) => b.body.position.y - a.body.position.y,
     );
@@ -781,21 +1168,28 @@ export class GameEngine {
     while (this.finalePopTimerMs >= 70 && this.finaleQueue.length > 0) {
       this.finalePopTimerMs -= 70;
       const meta = this.finaleQueue.shift()!;
-      const cfg = getTierConfig(meta.tier);
+      const cfg = getTierConfig(meta.special === 'rainbow' ? 1 : meta.tier);
       const { x, y } = meta.body.position;
       this.removeDinoBody(meta.body);
       this.audio.playFinalePop(this.finalePopIndex++);
 
+      const rainbowPalette = ['#FDA4AF', '#FDE047', '#86EFAC', '#93C5FD', '#D8B4FE'];
       for (let i = 0; i < 10; i++) {
         const angle = this.rng() * Math.PI * 2;
         const speed = 90 + this.rng() * 170;
+        const color =
+          meta.special === 'rainbow'
+            ? rainbowPalette[i % rainbowPalette.length]
+            : i % 2 === 0
+              ? cfg.primaryColor
+              : cfg.accentColor;
         this.particles.push({
           x,
           y,
           vx: Math.cos(angle) * speed,
           vy: Math.sin(angle) * speed - 70,
           size: 4 + this.rng() * 4,
-          color: i % 2 === 0 ? cfg.primaryColor : cfg.accentColor,
+          color,
           alpha: 1,
           life: 0,
           maxLife: 560,
@@ -864,11 +1258,11 @@ export class GameEngine {
     if (this.phase !== 'PLAYING' || this.inputMode !== 'AIMING') return false;
     if (this.simTimeMs < this.dropLockedUntilMs || this.swappedThisDrop) return false;
 
-    const prevActive = this.activeTier;
-    this.activeTier = this.nextTier;
-    this.nextTier = prevActive;
+    const prevActive = this.activePiece;
+    this.activePiece = this.nextPiece;
+    this.nextPiece = prevActive;
     this.swappedThisDrop = true;
-    this.aimX = this.clampAimX(this.aimX, this.activeTier);
+    this.aimX = this.clampAimX(this.aimX, this.activePiece);
     this.audio.playSwap();
     this.emitHud();
     return true;
@@ -893,7 +1287,7 @@ export class GameEngine {
     let bestDist = Infinity;
 
     for (const meta of this.dinos.values()) {
-      if (meta.tier > 3) continue;
+      if (meta.special === 'rainbow' || meta.tier > 3) continue;
       const r = getTierConfig(meta.tier).radius + 14; // Generous kid-finger hit target
       const dist = Math.hypot(meta.body.position.x - physX, meta.body.position.y - physY);
       if (dist <= r && dist < bestDist) {
@@ -989,13 +1383,13 @@ export class GameEngine {
   }
 
   private updateAim(physX: number): void {
-    const nextX = this.clampAimX(physX, this.activeTier);
+    const nextX = this.clampAimX(physX, this.activePiece);
     this.aimVelocityX = nextX - this.aimX;
     this.aimX = nextX;
   }
 
-  private clampAimX(physX: number, tier: number): number {
-    const r = getTierConfig(tier).radius;
+  private clampAimX(physX: number, piece: DropPiece): number {
+    const r = getPieceRadius(piece);
     return Math.max(r + 4, Math.min(PLAYFIELD_WIDTH - r - 4, physX));
   }
 
@@ -1003,19 +1397,25 @@ export class GameEngine {
     if (this.phase !== 'PLAYING' || this.inputMode !== 'AIMING') return false;
     if (this.simTimeMs < this.dropLockedUntilMs) return false;
 
-    const dropX = this.clampAimX(this.aimX, this.activeTier);
-    this.spawnDinoBody(this.activeTier, dropX, DROP_SPAWN_Y, {
+    const dropX = this.clampAimX(this.aimX, this.activePiece);
+    this.spawnDinoBody(this.activePiece.tier, dropX, DROP_SPAWN_Y, {
       hasCollided: false,
       isMerged: false,
+      special: this.activePiece.special,
     });
 
     this.dropCount += 1;
-    this.activeTier = this.nextTier;
-    this.nextTier = pickWeightedTier(this.dropCount + 1, this.rng);
-    this.registerTierSeen(this.activeTier);
+    this.activePiece = this.nextPiece;
+    const picked = pickNextPiece(this.dropCount + 1, this.mysteryState, this.rng);
+    this.nextPiece = picked.piece;
+    this.mysteryState = picked.nextState;
+
+    if (this.activePiece.special !== 'rainbow') {
+      this.registerTierSeen(this.activePiece.tier);
+    }
     this.swappedThisDrop = false;
     this.dropLockedUntilMs = this.simTimeMs + DROP_COOLDOWN_MS;
-    this.aimX = this.clampAimX(this.aimX, this.activeTier);
+    this.aimX = this.clampAimX(this.aimX, this.activePiece);
 
     this.audio.playDrop();
     this.emitHud();
@@ -1027,21 +1427,24 @@ export class GameEngine {
     tier: number,
     x: number,
     y: number,
-    opts: { hasCollided: boolean; isMerged: boolean },
+    opts: { hasCollided: boolean; isMerged: boolean; special?: SpecialKind },
   ): DinoMeta {
-    const cfg = getTierConfig(tier);
-    const body = Matter.Bodies.circle(x, y, cfg.radius, {
-      restitution: DINO_RESTITUTION,
-      friction: DINO_FRICTION,
-      frictionAir: DINO_FRICTION_AIR,
+    const special: SpecialKind = opts.special ?? 'none';
+    const biomeCfg = getBiomeConfig(this.biome);
+    const radius = special === 'rainbow' ? RAINBOW_RADIUS : getTierConfig(tier).radius;
+    const body = Matter.Bodies.circle(x, y, radius, {
+      restitution: biomeCfg.restitution,
+      friction: biomeCfg.friction,
+      frictionAir: biomeCfg.frictionAir,
       density: DINO_DENSITY,
-      label: `dino-${tier}`,
+      label: special === 'rainbow' ? 'dino-rainbow' : 'dino-' + tier,
     });
     Matter.Composite.add(this.matterEngine.world, body);
 
     const meta: DinoMeta = {
       body,
-      tier,
+      tier: special === 'rainbow' ? 0 : tier,
+      special,
       droppedAt: this.simTimeMs,
       hasCollided: opts.hasCollided,
       scaleX: opts.isMerged ? 0.65 : 1,
@@ -1054,6 +1457,14 @@ export class GameEngine {
     };
     this.dinos.set(body.id, meta);
     return meta;
+  }
+
+  // Exposed for deterministic unit testing of Swap & Mystery Egg holding
+  setActiveAndNextPieces(active: DropPiece, next: DropPiece): void {
+    this.activePiece = active;
+    this.nextPiece = next;
+    this.aimX = this.clampAimX(this.aimX, this.activePiece);
+    this.emitHud();
   }
 
   private removeDinoBody(body: Matter.Body): void {
@@ -1101,8 +1512,8 @@ export class GameEngine {
     this.floatingTexts.push({
       x,
       y: y - cfg.radius * 0.4,
-      text: `+${earned}`,
-      subText: combo >= 2 ? `x${combo}!` : undefined,
+      text: '+' + earned,
+      subText: combo >= 2 ? 'x' + combo + '!' : undefined,
       color: combo >= 2 ? '#FACC15' : '#FFFFFF',
       life: 0,
       maxLife: 760,
@@ -1163,7 +1574,6 @@ export class GameEngine {
       if (meta.mergePopElapsedMs < 180) {
         meta.mergePopElapsedMs += dtMs;
         const t = Math.min(1, meta.mergePopElapsedMs / 180);
-        // Overshoot curve: 0.65 -> 1.18 -> 1.0
         const s = t < 0.6 ? 0.65 + (1.18 - 0.65) * (t / 0.6) : 1.18 - 0.18 * ((t - 0.6) / 0.4);
         meta.scaleX = s;
         meta.scaleY = s;
@@ -1245,10 +1655,20 @@ export class GameEngine {
   }
 
   getRenderState(): RenderState {
+    const biomeCfg = getBiomeConfig(this.biome);
+    let tremorTelegraphProgress = 0;
+    if (biomeCfg.tremorIntervalMs !== null && biomeCfg.tremorTelegraphMs > 0) {
+      const startMs = biomeCfg.tremorIntervalMs - biomeCfg.tremorTelegraphMs;
+      tremorTelegraphProgress = Math.max(
+        0,
+        Math.min(1, (this.tremorElapsedMs - startMs) / biomeCfg.tremorTelegraphMs),
+      );
+    }
+
     const renderDinos: RenderDino[] = [];
     for (const meta of this.dinos.values()) {
-      const cfg = getTierConfig(meta.tier);
-      const topY = meta.body.position.y - cfg.radius;
+      const radius = getPieceRadius({ tier: meta.tier, special: meta.special });
+      const topY = meta.body.position.y - radius;
       let face: DinoFaceState = 'idle';
       if (!meta.hasCollided) {
         face = 'dropping';
@@ -1263,14 +1683,16 @@ export class GameEngine {
       renderDinos.push({
         id: meta.body.id,
         tier: meta.tier,
+        special: meta.special,
         x: meta.body.position.x,
         y: meta.body.position.y,
         angle: meta.body.angle,
-        radius: cfg.radius,
+        radius,
         scaleX: meta.scaleX,
         scaleY: meta.scaleY,
         face,
-        isMeteorTarget: this.inputMode === 'TARGETING_METEOR' && meta.tier <= 3,
+        isMeteorTarget:
+          this.inputMode === 'TARGETING_METEOR' && meta.special !== 'rainbow' && meta.tier <= 3,
       });
     }
 
@@ -1279,7 +1701,7 @@ export class GameEngine {
     if (this.offendingBodyId !== null) {
       const offender = this.dinos.get(this.offendingBodyId);
       if (offender) {
-        const r = getTierConfig(offender.tier).radius;
+        const r = getPieceRadius({ tier: offender.tier, special: offender.special });
         dangerBadgeX = Math.max(32, Math.min(PLAYFIELD_WIDTH - 32, offender.body.position.x));
         dangerBadgeY = Math.max(12, offender.body.position.y - r - 28);
       }
@@ -1287,8 +1709,14 @@ export class GameEngine {
 
     const shakeRatio = this.shakeDurationMs > 0 ? this.shakeRemainingMs / this.shakeDurationMs : 0;
     const shakeMag = this.shakeAmplitude * shakeRatio;
-    const shakeOffsetX = shakeMag > 0 ? Math.sin(this.visualTimeMs * 0.085) * shakeMag : 0;
-    const shakeOffsetY = shakeMag > 0 ? Math.cos(this.visualTimeMs * 0.095) * shakeMag * 0.65 : 0;
+    let shakeOffsetX = shakeMag > 0 ? Math.sin(this.visualTimeMs * 0.085) * shakeMag : 0;
+    let shakeOffsetY = shakeMag > 0 ? Math.cos(this.visualTimeMs * 0.095) * shakeMag * 0.65 : 0;
+
+    if (!this.reducedMotion && tremorTelegraphProgress > 0 && this.phase === 'PLAYING') {
+      const rattleAmp = 2.0 * tremorTelegraphProgress;
+      shakeOffsetX += Math.sin(this.visualTimeMs * 0.065) * rattleAmp;
+      shakeOffsetY += Math.cos(this.visualTimeMs * 0.075) * rattleAmp * 0.6;
+    }
 
     const dropCooldownProgress =
       this.simTimeMs >= this.dropLockedUntilMs
@@ -1300,9 +1728,12 @@ export class GameEngine {
       mode: this.mode,
       phase: this.phase,
       inputMode: this.inputMode,
+      biome: this.biome,
+      tremorTelegraphProgress,
       aimX: this.aimX,
       aimVelocityX: this.aimVelocityX,
-      activeTier: this.activeTier,
+      activeTier: this.activePiece.tier,
+      activeSpecial: this.activePiece.special,
       showActiveDino:
         this.phase === 'PLAYING' &&
         this.inputMode === 'AIMING' &&

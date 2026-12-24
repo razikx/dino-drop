@@ -9,9 +9,12 @@ import {
   PLAYFIELD_OFFSET_Y,
   PLAYFIELD_WIDTH,
   PTERODACTYL_Y,
+  getBiomeConfig,
+  getPieceRadius,
   getTierConfig,
   type DinoFaceState,
   type RenderState,
+  type SpecialKind,
 } from './config';
 
 export interface DrawDinoOptions {
@@ -21,6 +24,31 @@ export interface DrawDinoOptions {
   scaleX?: number;
   scaleY?: number;
   angle?: number;
+  special?: SpecialKind;
+  reducedMotion?: boolean;
+}
+
+// Safari 13+ safe rounded rect path using quadratic curves
+function drawRoundedRectPath(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  r: number,
+): void {
+  const rad = Math.min(r, w / 2, h / 2);
+  ctx.beginPath();
+  ctx.moveTo(x + rad, y);
+  ctx.lineTo(x + w - rad, y);
+  ctx.quadraticCurveTo(x + w, y, x + w, y + rad);
+  ctx.lineTo(x + w, y + h - rad);
+  ctx.quadraticCurveTo(x + w, y + h, x + w - rad, y + h);
+  ctx.lineTo(x + rad, y + h);
+  ctx.quadraticCurveTo(x, y + h, x, y + h - rad);
+  ctx.lineTo(x, y + rad);
+  ctx.quadraticCurveTo(x, y, x + rad, y);
+  ctx.closePath();
 }
 
 function drawStar(
@@ -45,6 +73,101 @@ function drawStar(
   ctx.closePath();
 }
 
+const RAINBOW_WEDGES = ['#FDA4AF', '#FDBA74', '#FDE047', '#86EFAC', '#93C5FD', '#D8B4FE'] as const;
+
+function drawRainbowWildcardEgg(
+  ctx: CanvasRenderingContext2D,
+  r: number,
+  timeMs: number,
+  reducedMotion: boolean,
+): void {
+  const lw = Math.max(2, r * 0.085);
+  const rot = reducedMotion ? 0 : (timeMs * 0.0009) % (Math.PI * 2);
+
+  // Soft iridescent outer ring
+  ctx.beginPath();
+  ctx.arc(0, 0, r + 2.5, 0, Math.PI * 2);
+  ctx.strokeStyle = 'rgba(192, 132, 252, 0.55)';
+  ctx.lineWidth = 3;
+  ctx.stroke();
+
+  // Clipped rotating 6-wedge pastel rainbow shell (Safari 13+ arc slices)
+  ctx.save();
+  ctx.beginPath();
+  ctx.arc(0, 0, r - lw * 0.4, 0, Math.PI * 2);
+  ctx.clip();
+
+  const wedgeAngle = (Math.PI * 2) / RAINBOW_WEDGES.length;
+  for (let i = 0; i < RAINBOW_WEDGES.length; i++) {
+    const a0 = rot + i * wedgeAngle;
+    const a1 = a0 + wedgeAngle + 0.02;
+    ctx.beginPath();
+    ctx.moveTo(0, 0);
+    ctx.arc(0, 0, r + 2, a0, a1);
+    ctx.closePath();
+    ctx.fillStyle = RAINBOW_WEDGES[i];
+    ctx.fill();
+  }
+
+  // Crisp top-left specular crescent
+  ctx.beginPath();
+  ctx.ellipse(-r * 0.32, -r * 0.38, r * 0.34, r * 0.16, -0.5, 0, Math.PI * 2);
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.65)';
+  ctx.fill();
+  ctx.restore();
+
+  // Inner white rim + outer violet contour
+  ctx.beginPath();
+  ctx.arc(0, 0, r - lw * 0.9, 0, Math.PI * 2);
+  ctx.strokeStyle = '#FFFFFF';
+  ctx.lineWidth = 2.5;
+  ctx.stroke();
+
+  ctx.beginPath();
+  ctx.arc(0, 0, r - lw * 0.35, 0, Math.PI * 2);
+  ctx.strokeStyle = '#7C3AED';
+  ctx.lineWidth = 2;
+  ctx.stroke();
+
+  // Center star emblem
+  drawStar(ctx, 0, 0, 5, r * 0.48, r * 0.22);
+  ctx.fillStyle = '#FFFFFF';
+  ctx.fill();
+  ctx.strokeStyle = '#581C87';
+  ctx.lineWidth = Math.max(1.5, r * 0.075);
+  ctx.stroke();
+
+  // 3 tiny 4-point white sparkles orbiting outside the rim
+  for (let i = 0; i < 3; i++) {
+    const a = rot * 1.3 + (i * Math.PI * 2) / 3 - 0.6;
+    const sx = Math.cos(a) * (r + 4.5);
+    const sy = Math.sin(a) * (r + 4.5);
+    drawStar(ctx, sx, sy, 4, Math.max(3, r * 0.17), Math.max(1.2, r * 0.06));
+    ctx.fillStyle = '#FFFFFF';
+    ctx.fill();
+  }
+}
+
+function drawGoldenBadge(ctx: CanvasRenderingContext2D, r: number): void {
+  const pillW = Math.max(20, r * 0.85);
+  const pillH = Math.max(14, r * 0.56);
+  const bx = r * 0.58 - pillW * 0.5;
+  const by = -r * 0.72 - pillH * 0.5;
+
+  drawRoundedRectPath(ctx, bx, by, pillW, pillH, pillH * 0.5);
+  ctx.fillStyle = '#FACC15';
+  ctx.fill();
+  ctx.strokeStyle = '#FFFBEB';
+  ctx.lineWidth = 1.5;
+  ctx.stroke();
+
+  ctx.fillStyle = '#78350F';
+  ctx.font = `800 ${Math.max(9, Math.round(pillH * 0.72))}px ui-rounded, "SF Pro Rounded", sans-serif`;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText('2×', bx + pillW / 2, by + pillH / 2 + 0.5);
+}
+
 // Shared chibi dino renderer used by Canvas playfield, HUD Next Nest, Evolution Ring & Sticker Book
 export function drawDinoIcon(
   ctx: CanvasRenderingContext2D,
@@ -54,13 +177,25 @@ export function drawDinoIcon(
   r: number,
   opts: DrawDinoOptions = {},
 ): void {
-  const cfg = getTierConfig(tier);
   const face: DinoFaceState = opts.face ?? 'idle';
   const silhouette = opts.silhouette ?? false;
   const timeMs = opts.timeMs ?? 0;
   const scaleX = opts.scaleX ?? 1;
   const scaleY = opts.scaleY ?? 1;
   const angle = opts.angle ?? 0;
+  const special: SpecialKind = opts.special ?? 'none';
+  const reducedMotion = opts.reducedMotion ?? false;
+
+  if (special === 'rainbow' && !silhouette) {
+    ctx.save();
+    ctx.translate(cx, cy);
+    if (scaleX !== 1 || scaleY !== 1) ctx.scale(scaleX, scaleY);
+    drawRainbowWildcardEgg(ctx, r, timeMs, reducedMotion);
+    ctx.restore();
+    return;
+  }
+
+  const cfg = getTierConfig(tier);
   const lw = Math.max(2, r * 0.065);
 
   ctx.save();
@@ -79,6 +214,14 @@ export function drawDinoIcon(
     ctx.stroke();
     ctx.restore();
     return;
+  }
+
+  if (special === 'golden') {
+    const pulse = reducedMotion ? 1 : 1 + Math.sin(timeMs * 0.008) * 0.06;
+    ctx.beginPath();
+    ctx.arc(0, 0, (r + 4) * pulse, 0, Math.PI * 2);
+    ctx.fillStyle = 'rgba(254, 240, 138, 0.45)';
+    ctx.fill();
   }
 
   drawTierOuterFeatures(ctx, tier, r, false);
@@ -102,6 +245,20 @@ export function drawDinoIcon(
 
   drawTierInteriorFeatures(ctx, tier, r, lw);
 
+  if (special === 'golden') {
+    ctx.fillStyle = 'rgba(250, 204, 21, 0.32)';
+    ctx.fillRect(-r, -r, r * 2, r * 2);
+
+    // Animated diagonal specular shimmer band every 1.8s
+    const sweepT = reducedMotion ? 0.35 : (timeMs % 1800) / 1800;
+    const bandX = -r * 1.8 + sweepT * r * 3.6;
+    ctx.save();
+    ctx.rotate(-0.45);
+    ctx.fillStyle = 'rgba(254, 249, 195, 0.58)';
+    ctx.fillRect(bandX, -r * 1.4, r * 0.42, r * 2.8);
+    ctx.restore();
+  }
+
   ctx.beginPath();
   ctx.ellipse(-r * 0.34, -r * 0.42, r * 0.32, r * 0.16, -0.45, 0, Math.PI * 2);
   ctx.fillStyle = 'rgba(255, 255, 255, 0.34)';
@@ -110,8 +267,8 @@ export function drawDinoIcon(
 
   ctx.beginPath();
   ctx.arc(0, 0, r - lw * 0.4, 0, Math.PI * 2);
-  ctx.strokeStyle = cfg.outlineColor;
-  ctx.lineWidth = lw;
+  ctx.strokeStyle = special === 'golden' ? '#FACC15' : cfg.outlineColor;
+  ctx.lineWidth = special === 'golden' ? Math.max(3, lw * 1.2) : lw;
   ctx.stroke();
 
   drawTierFrontFeatures(ctx, tier, r, lw);
@@ -120,6 +277,15 @@ export function drawDinoIcon(
   drawDinoFace(ctx, tier, r, face, timeMs);
 
   ctx.restore();
+
+  // Draw upright 2x badge at top-right edge for Golden Eggs
+  if (special === 'golden') {
+    ctx.save();
+    ctx.translate(cx, cy);
+    if (scaleX !== 1 || scaleY !== 1) ctx.scale(scaleX, scaleY);
+    drawGoldenBadge(ctx, r);
+    ctx.restore();
+  }
 }
 
 function drawTierOuterFeatures(
@@ -587,6 +753,7 @@ export class CanvasRenderer {
     ctx.translate(state.shakeOffsetX, state.shakeOffsetY);
 
     this.drawCraterInterior(state);
+    this.drawAmbientParticles(state);
 
     if (state.showActiveDino) {
       this.drawGuideLine(state);
@@ -604,6 +771,8 @@ export class CanvasRenderer {
         scaleX: dino.scaleX,
         scaleY: dino.scaleY,
         angle: dino.angle,
+        special: dino.special,
+        reducedMotion: state.reducedMotion,
       });
     }
 
@@ -621,6 +790,8 @@ export class CanvasRenderer {
           scaleX: dino.scaleX,
           scaleY: dino.scaleY,
           angle: dino.angle,
+          special: dino.special,
+          reducedMotion: state.reducedMotion,
         });
         ctx.beginPath();
         ctx.arc(dino.x, dino.y, (dino.radius + 7) * pulse, 0, Math.PI * 2);
@@ -638,7 +809,15 @@ export class CanvasRenderer {
     this.drawDangerCountdownBadge(state);
     ctx.restore();
 
-    this.drawStoneBambooFrame();
+    this.drawBiomeFrame(state);
+
+    if (
+      state.biome === 'volcano' &&
+      state.tremorTelegraphProgress > 0 &&
+      state.phase === 'PLAYING'
+    ) {
+      this.drawTremorCallout(state);
+    }
 
     this.drawCarrierPterodactyl(state);
 
@@ -668,18 +847,41 @@ export class CanvasRenderer {
     const ctx = this.ctx;
     const x = PLAYFIELD_OFFSET_X;
     const y = PLAYFIELD_OFFSET_Y;
+    const biomeCfg = getBiomeConfig(state.biome);
 
-    ctx.fillStyle = 'rgba(255, 251, 235, 0.86)';
+    ctx.fillStyle = biomeCfg.palette.tankBackdrop;
     ctx.fillRect(x, y, PLAYFIELD_WIDTH, PLAYFIELD_HEIGHT);
 
     // Subtle vertical aim tint strips
-    ctx.strokeStyle = 'rgba(180, 145, 95, 0.12)';
+    ctx.strokeStyle =
+      state.biome === 'glacier'
+        ? 'rgba(56, 189, 248, 0.14)'
+        : state.biome === 'swamp'
+          ? 'rgba(101, 163, 13, 0.12)'
+          : state.biome === 'volcano'
+            ? 'rgba(234, 88, 12, 0.12)'
+            : 'rgba(180, 145, 95, 0.12)';
     ctx.lineWidth = 1;
     for (let gx = 60; gx < PLAYFIELD_WIDTH; gx += 60) {
       ctx.beginPath();
       ctx.moveTo(x + gx, y);
       ctx.lineTo(x + gx, y + PLAYFIELD_HEIGHT);
       ctx.stroke();
+    }
+
+    // Biome-specific floor strip accent
+    if (state.biome === 'glacier') {
+      ctx.fillStyle = 'rgba(224, 242, 254, 0.65)';
+      ctx.fillRect(x, y + PLAYFIELD_HEIGHT - 10, PLAYFIELD_WIDTH, 10);
+    } else if (state.biome === 'swamp') {
+      ctx.fillStyle = 'rgba(132, 204, 22, 0.25)';
+      ctx.fillRect(x, y + PLAYFIELD_HEIGHT - 10, PLAYFIELD_WIDTH, 10);
+    } else if (state.biome === 'volcano') {
+      const floorGrad = ctx.createLinearGradient(0, y + PLAYFIELD_HEIGHT - 22, 0, y + PLAYFIELD_HEIGHT);
+      floorGrad.addColorStop(0, 'rgba(234, 88, 12, 0)');
+      floorGrad.addColorStop(1, 'rgba(234, 88, 12, 0.24)');
+      ctx.fillStyle = floorGrad;
+      ctx.fillRect(x, y + PLAYFIELD_HEIGHT - 22, PLAYFIELD_WIDTH, 22);
     }
 
     const grad = ctx.createLinearGradient(0, y, 0, y + 26);
@@ -689,10 +891,69 @@ export class CanvasRenderer {
     ctx.fillRect(x, y, PLAYFIELD_WIDTH, 26);
   }
 
+  // Deterministic lightweight ambient particles (<= 20, skipped on sunny or prefers-reduced-motion)
+  private drawAmbientParticles(state: RenderState): void {
+    if (state.reducedMotion) return;
+    const ambient = getBiomeConfig(state.biome).ambientKind;
+    if (ambient === 'none') return;
+
+    const ctx = this.ctx;
+    const t = state.timeMs * 0.001;
+    const x0 = PLAYFIELD_OFFSET_X;
+    const y0 = PLAYFIELD_OFFSET_Y;
+
+    ctx.save();
+    if (ambient === 'snow') {
+      for (let i = 0; i < 20; i++) {
+        const seed = i * 37.3 + 11;
+        const px = x0 + ((seed * 19 + Math.sin(t * 0.8 + i) * 18) % PLAYFIELD_WIDTH + PLAYFIELD_WIDTH) % PLAYFIELD_WIDTH;
+        const py = y0 + ((seed * 23 + t * (22 + (i % 4) * 6)) % PLAYFIELD_HEIGHT);
+        const r = 1.5 + (i % 3) * 0.7;
+        ctx.globalAlpha = 0.45 + (i % 4) * 0.1;
+        ctx.fillStyle = '#FFFFFF';
+        ctx.beginPath();
+        ctx.arc(px, py, r, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    } else if (ambient === 'fireflies') {
+      for (let i = 0; i < 16; i++) {
+        const seed = i * 53.7 + 7;
+        const px = x0 + 20 + ((seed * 13 + Math.sin(t * 0.7 + i * 1.4) * 26) % (PLAYFIELD_WIDTH - 40) + (PLAYFIELD_WIDTH - 40)) % (PLAYFIELD_WIDTH - 40);
+        const py = y0 + 40 + ((seed * 17 + Math.cos(t * 0.9 + i) * 20) % (PLAYFIELD_HEIGHT - 80) + (PLAYFIELD_HEIGHT - 80)) % (PLAYFIELD_HEIGHT - 80);
+        const glow = 0.25 + 0.6 * (0.5 + 0.5 * Math.sin(t * 2.1 + i * 1.7));
+        ctx.globalAlpha = glow * 0.45;
+        ctx.fillStyle = '#ECFCCB';
+        ctx.beginPath();
+        ctx.arc(px, py, 5.5, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.globalAlpha = glow;
+        ctx.fillStyle = '#BEF264';
+        ctx.beginPath();
+        ctx.arc(px, py, 2.2, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    } else if (ambient === 'embers') {
+      for (let i = 0; i < 18; i++) {
+        const seed = i * 41.1 + 5;
+        const progress = ((seed * 0.13 + t * (0.09 + (i % 3) * 0.03)) % 1 + 1) % 1;
+        const px = x0 + 14 + ((seed * 29 + Math.sin(t * 1.4 + i) * 14) % (PLAYFIELD_WIDTH - 28) + (PLAYFIELD_WIDTH - 28)) % (PLAYFIELD_WIDTH - 28);
+        const py = y0 + PLAYFIELD_HEIGHT - progress * PLAYFIELD_HEIGHT;
+        const r = 1.5 + (i % 3) * 0.6;
+        ctx.globalAlpha = (1 - progress) * 0.8;
+        ctx.fillStyle = i % 2 === 0 ? '#FB923C' : '#FDE047';
+        ctx.beginPath();
+        ctx.arc(px, py, r, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+    ctx.restore();
+  }
+
   private drawGuideLine(state: RenderState): void {
     const ctx = this.ctx;
     const gx = PLAYFIELD_OFFSET_X + state.aimX;
-    const startY = PLAYFIELD_OFFSET_Y + DROP_SPAWN_Y + getTierConfig(state.activeTier).radius + 6;
+    const activeRadius = getPieceRadius({ tier: state.activeTier, special: state.activeSpecial });
+    const startY = PLAYFIELD_OFFSET_Y + DROP_SPAWN_Y + activeRadius + 6;
     const endY = PLAYFIELD_OFFSET_Y + PLAYFIELD_HEIGHT - 8;
 
     ctx.save();
@@ -744,12 +1005,134 @@ export class CanvasRenderer {
     ctx.restore();
   }
 
-  private drawStoneBambooFrame(): void {
+  private drawBiomeFrame(state: RenderState): void {
     const ctx = this.ctx;
     const f = FRAME_THICKNESS;
     const topY = PLAYFIELD_OFFSET_Y;
     const boxH = PLAYFIELD_HEIGHT + f;
 
+    if (state.biome === 'glacier') {
+      // Frosted ice-crystal walls
+      ctx.fillStyle = '#0284C7';
+      ctx.fillRect(0, topY, f, boxH);
+      ctx.fillRect(CANVAS_WIDTH - f, topY, f, boxH);
+      ctx.fillRect(0, CANVAS_HEIGHT - f, CANVAS_WIDTH, f);
+
+      ctx.fillStyle = '#7DD3FC';
+      ctx.fillRect(3, topY + 2, f - 6, boxH - 4);
+      ctx.fillRect(CANVAS_WIDTH - f + 3, topY + 2, f - 6, boxH - 4);
+      ctx.fillRect(3, CANVAS_HEIGHT - f + 3, CANVAS_WIDTH - 6, f - 6);
+
+      // Crystalline diagonal specular facets
+      ctx.strokeStyle = '#E0F2FE';
+      ctx.lineWidth = 2;
+      for (let fy = topY + 34; fy < CANVAS_HEIGHT - f; fy += 64) {
+        ctx.beginPath();
+        ctx.moveTo(3, fy);
+        ctx.lineTo(f - 3, fy - 14);
+        ctx.moveTo(CANVAS_WIDTH - f + 3, fy);
+        ctx.lineTo(CANVAS_WIDTH - 3, fy - 14);
+        ctx.stroke();
+      }
+      ctx.strokeStyle = '#0C4A6E';
+      ctx.lineWidth = 3;
+      ctx.strokeRect(1.5, topY + 1.5, CANVAS_WIDTH - 3, boxH - 3);
+      return;
+    }
+
+    if (state.biome === 'swamp') {
+      // Mossy wood & vine tank frame
+      ctx.fillStyle = '#365314';
+      ctx.fillRect(0, topY, f, boxH);
+      ctx.fillRect(CANVAS_WIDTH - f, topY, f, boxH);
+      ctx.fillRect(0, CANVAS_HEIGHT - f, CANVAS_WIDTH, f);
+
+      ctx.fillStyle = '#4D7C0F';
+      ctx.fillRect(f - 6, topY, 6, PLAYFIELD_HEIGHT + 6);
+      ctx.fillRect(CANVAS_WIDTH - f, topY, 6, PLAYFIELD_HEIGHT + 6);
+      ctx.fillRect(f - 6, CANVAS_HEIGHT - f, PLAYFIELD_WIDTH + 12, 6);
+
+      // Diagonal vine wraps
+      ctx.strokeStyle = '#84CC16';
+      ctx.lineWidth = 2.5;
+      for (let vy = topY + 46; vy < CANVAS_HEIGHT - f; vy += 68) {
+        ctx.beginPath();
+        ctx.moveTo(2, vy);
+        ctx.lineTo(f - 2, vy + 12);
+        ctx.moveTo(CANVAS_WIDTH - f + 2, vy + 12);
+        ctx.lineTo(CANVAS_WIDTH - 2, vy);
+        ctx.stroke();
+      }
+
+      // Moss cushions on top rim corners
+      ctx.fillStyle = '#65A30D';
+      for (const mx of [9, CANVAS_WIDTH - 9]) {
+        ctx.beginPath();
+        ctx.ellipse(mx, topY + 3, 10, 6, 0, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      ctx.strokeStyle = '#1A2E05';
+      ctx.lineWidth = 3;
+      ctx.strokeRect(1.5, topY + 1.5, CANVAS_WIDTH - 3, boxH - 3);
+      return;
+    }
+
+    if (state.biome === 'volcano') {
+      // Dark basalt walls + glowing magma cracks (intensify during 2.5s tremor telegraph)
+      const tp = state.tremorTelegraphProgress;
+      const pulse =
+        tp > 0 ? (state.reducedMotion ? 0.85 : 0.55 + 0.45 * Math.sin(state.timeMs * 0.025)) : 0;
+
+      ctx.fillStyle = '#292524';
+      ctx.fillRect(0, topY, f, boxH);
+      ctx.fillRect(CANVAS_WIDTH - f, topY, f, boxH);
+      ctx.fillRect(0, CANVAS_HEIGHT - f, CANVAS_WIDTH, f);
+
+      ctx.fillStyle = '#44403C';
+      ctx.fillRect(2, topY + 2, 5, boxH - 4);
+      ctx.fillRect(CANVAS_WIDTH - f + 2, topY + 2, 5, boxH - 4);
+      ctx.fillRect(2, CANVAS_HEIGHT - f + 2, CANVAS_WIDTH - 4, 5);
+
+      // Hairline magma cracks
+      ctx.save();
+      ctx.strokeStyle = tp > 0 && pulse > 0.7 ? '#FEF08A' : '#EA580C';
+      ctx.lineWidth = tp > 0 ? 2.6 : 1.6;
+      if (tp > 0) {
+        ctx.shadowColor = 'rgba(251, 146, 60, 0.75)';
+        ctx.shadowBlur = 8 + 8 * tp * pulse;
+      }
+      for (let cy = topY + 50; cy < CANVAS_HEIGHT - f - 10; cy += 74) {
+        ctx.beginPath();
+        ctx.moveTo(4, cy);
+        ctx.lineTo(10, cy + 12);
+        ctx.lineTo(6, cy + 24);
+        ctx.moveTo(CANVAS_WIDTH - 4, cy + 10);
+        ctx.lineTo(CANVAS_WIDTH - 10, cy + 22);
+        ctx.lineTo(CANVAS_WIDTH - 6, cy + 32);
+        ctx.stroke();
+      }
+
+      // Telegraph inner rim magma bloom
+      if (tp > 0) {
+        ctx.strokeStyle = `rgba(249, 115, 22, ${0.35 + 0.55 * tp * pulse})`;
+        ctx.lineWidth = 4;
+        ctx.strokeRect(
+          PLAYFIELD_OFFSET_X - 1,
+          PLAYFIELD_OFFSET_Y,
+          PLAYFIELD_WIDTH + 2,
+          PLAYFIELD_HEIGHT + 1,
+        );
+      }
+      ctx.restore();
+
+      ctx.strokeStyle = '#1C1917';
+      ctx.lineWidth = 3;
+      ctx.strokeRect(1.5, topY + 1.5, CANVAS_WIDTH - 3, boxH - 3);
+      return;
+    }
+
+    // Default 'sunny': classic stone & bamboo crater frame
     ctx.fillStyle = '#64748B';
     ctx.fillRect(0, topY, f, boxH);
     ctx.fillRect(CANVAS_WIDTH - f, topY, f, boxH);
@@ -785,10 +1168,36 @@ export class CanvasRenderer {
     ctx.strokeRect(1.5, topY + 1.5, CANVAS_WIDTH - 3, boxH - 3);
   }
 
+  private drawTremorCallout(state: RenderState): void {
+    const ctx = this.ctx;
+    const pillW = 132;
+    const pillH = 26;
+    const px = CANVAS_WIDTH / 2 - pillW / 2;
+    const py = PLAYFIELD_OFFSET_Y - 14;
+    const scale = state.reducedMotion ? 1 : 1 + Math.sin(state.timeMs * 0.02) * 0.04;
+
+    ctx.save();
+    ctx.translate(CANVAS_WIDTH / 2, py + pillH / 2);
+    ctx.scale(scale, scale);
+    drawRoundedRectPath(ctx, -pillW / 2, -pillH / 2, pillW, pillH, 13);
+    ctx.fillStyle = '#991B1B';
+    ctx.fill();
+    ctx.strokeStyle = '#F97316';
+    ctx.lineWidth = 2.5;
+    ctx.stroke();
+
+    ctx.fillStyle = '#FEF08A';
+    ctx.font = '800 13px ui-rounded, "SF Pro Rounded", sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('🌋 TREMOR!', 0, 1);
+    ctx.restore();
+    void px;
+  }
+
   private drawCarrierPterodactyl(state: RenderState): void {
     const ctx = this.ctx;
     const cx = PLAYFIELD_OFFSET_X + state.aimX;
-    // Slight upward swoop during 0.45s cooldown so the lock feels physical
     const swoopOffset =
       state.dropCooldownProgress < 1
         ? -Math.sin(state.dropCooldownProgress * Math.PI) * 14
@@ -798,11 +1207,13 @@ export class CanvasRenderer {
     const wingAngle = state.reducedMotion ? 0 : Math.sin(state.timeMs * 0.0157) * 0.14;
 
     if (state.showActiveDino) {
-      const cfg = getTierConfig(state.activeTier);
+      const r = getPieceRadius({ tier: state.activeTier, special: state.activeSpecial });
       const dinoY = PLAYFIELD_OFFSET_Y + DROP_SPAWN_Y + swoopOffset * 0.4;
-      drawDinoIcon(ctx, state.activeTier, cx, dinoY, cfg.radius, {
+      drawDinoIcon(ctx, state.activeTier, cx, dinoY, r, {
         face: 'idle',
         timeMs: state.timeMs,
+        special: state.activeSpecial,
+        reducedMotion: state.reducedMotion,
       });
     }
 

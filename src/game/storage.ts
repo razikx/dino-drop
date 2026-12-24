@@ -1,4 +1,11 @@
-import { MAX_TIER, MIN_TIER, type SaveData } from './config';
+import {
+  BIOME_ORDER,
+  MAX_TIER,
+  MIN_TIER,
+  isBiomeId,
+  type BiomeId,
+  type SaveData,
+} from './config';
 
 export const STORAGE_KEY = 'dino-drop:v1:save';
 
@@ -7,16 +14,20 @@ export interface StorageLike {
   setItem(key: string, value: string): void;
 }
 
-const DEFAULT_SAVE: SaveData = {
-  version: 1,
-  bestScoreTRex: 0,
-  unlockedTiers: [],
-  muted: false,
-};
+function createDefaultSave(): SaveData {
+  return {
+    version: 1,
+    bestScoreTRex: 0,
+    unlockedTiers: [],
+    muted: false,
+    selectedBiome: 'sunny',
+    bestScoresByBiome: {},
+  };
+}
 
 export function sanitizeSaveData(raw: unknown): SaveData {
   if (!raw || typeof raw !== 'object') {
-    return { ...DEFAULT_SAVE, unlockedTiers: [] };
+    return createDefaultSave();
   }
   const obj = raw as Record<string, unknown>;
 
@@ -42,12 +53,26 @@ export function sanitizeSaveData(raw: unknown): SaveData {
   const unlockedTiers = Array.from(tierSet).sort((a, b) => a - b);
 
   const muted = typeof obj.muted === 'boolean' ? obj.muted : false;
+  const selectedBiome: BiomeId = isBiomeId(obj.selectedBiome) ? obj.selectedBiome : 'sunny';
+
+  const bestScoresByBiome: Partial<Record<BiomeId, number>> = {};
+  if (obj.bestScoresByBiome && typeof obj.bestScoresByBiome === 'object' && !Array.isArray(obj.bestScoresByBiome)) {
+    const rawMap = obj.bestScoresByBiome as Record<string, unknown>;
+    for (const biomeId of BIOME_ORDER) {
+      const val = rawMap[biomeId];
+      if (typeof val === 'number' && Number.isFinite(val) && val >= 0) {
+        bestScoresByBiome[biomeId] = Math.floor(val);
+      }
+    }
+  }
 
   return {
     version: 1,
     bestScoreTRex,
     unlockedTiers,
     muted,
+    selectedBiome,
+    bestScoresByBiome,
   };
 }
 
@@ -73,15 +98,15 @@ export class GameStorage {
 
   load(): SaveData {
     if (!this.backend) {
-      return { ...DEFAULT_SAVE, unlockedTiers: [] };
+      return createDefaultSave();
     }
     try {
       const raw = this.backend.getItem(STORAGE_KEY);
-      if (!raw) return { ...DEFAULT_SAVE, unlockedTiers: [] };
+      if (!raw) return createDefaultSave();
       const parsed: unknown = JSON.parse(raw);
       return sanitizeSaveData(parsed);
     } catch {
-      return { ...DEFAULT_SAVE, unlockedTiers: [] };
+      return createDefaultSave();
     }
   }
 
@@ -98,6 +123,7 @@ export class GameStorage {
     return {
       ...this.cache,
       unlockedTiers: [...this.cache.unlockedTiers],
+      bestScoresByBiome: { ...this.cache.bestScoresByBiome },
     };
   }
 
@@ -109,6 +135,38 @@ export class GameStorage {
     const clean = Number.isFinite(score) && score > 0 ? Math.floor(score) : 0;
     if (clean > this.cache.bestScoreTRex) {
       this.cache.bestScoreTRex = clean;
+      this.persist();
+      return true;
+    }
+    return false;
+  }
+
+  getSelectedBiome(): BiomeId {
+    return this.cache.selectedBiome;
+  }
+
+  setSelectedBiome(biome: BiomeId): void {
+    if (!isBiomeId(biome)) return;
+    if (this.cache.selectedBiome === biome) return;
+    this.cache.selectedBiome = biome;
+    this.persist();
+  }
+
+  getBiomeBestScore(biome: BiomeId): number {
+    if (!isBiomeId(biome)) return 0;
+    return this.cache.bestScoresByBiome[biome] ?? 0;
+  }
+
+  getBestScoresByBiome(): Partial<Record<BiomeId, number>> {
+    return { ...this.cache.bestScoresByBiome };
+  }
+
+  updateBiomeBestScore(biome: BiomeId, score: number): boolean {
+    if (!isBiomeId(biome)) return false;
+    const clean = Number.isFinite(score) && score > 0 ? Math.floor(score) : 0;
+    const current = this.cache.bestScoresByBiome[biome] ?? 0;
+    if (clean > current) {
+      this.cache.bestScoresByBiome[biome] = clean;
       this.persist();
       return true;
     }

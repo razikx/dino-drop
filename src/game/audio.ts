@@ -226,4 +226,22 @@ export class AudioManager {
       this.playTone(880, 1046.5, 0.18, 'sine', 0.14, 0.16);
     }
   }
+
+  playRainbowMerge(): void {
+    const notes = [523.25, 659.25, 783.99, 1046.5, 1318.5];
+    notes.forEach((hz, i) => {
+      this.playTone(hz, hz * 1.06, 0.16, 'triangle', 0.15, i * 0.045);
+    });
+  }
+
+  playGoldenMerge(): void {
+    this.playTone(783.99, 1046.5, 0.14, 'triangle', 0.17, 0);
+    this.playTone(1046.5, 1567.98, 0.22, 'sine', 0.16, 0.07);
+    this.playTone(1318.5, 1567.98, 0.16, 'sine', 0.11, 0.14);
+  }
+
+  playTremor(): void {
+    this.playTone(78, 42, 0.34, 'sawtooth', 0.11, 0);
+    this.playTone(108, 52, 0.38, 'triangle', 0.14, 0.05);
+  }
 }

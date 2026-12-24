@@ -1336,3 +1336,239 @@ canvas {
   font-weight: 800;
   box-shadow: 0 5px 0 #15803D;
 }
+
+
+/* ==========================================================================
+   Dino Drop v2 — Physics Biomes Selector, Sky Themes & HUD Pill
+   Safari 13+ safe: explicit positioning, height cascade, transparent canvas
+   ========================================================================== */
+
+.biome-selector {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+  width: 100%;
+  max-width: 560px;
+  padding: 0 4px;
+}
+
+.biome-pill {
+  appearance: none;
+  -webkit-appearance: none;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  min-height: 58px;
+  padding: 6px 8px;
+  border-radius: 16px;
+  border: 2px solid rgba(120, 53, 15, 0.35);
+  background: rgba(255, 251, 235, 0.84);
+  color: #451A03;
+  cursor: pointer;
+  touch-action: manipulation;
+  transition: transform 0.14s ease, box-shadow 0.14s ease, background-color 0.14s ease, border-color 0.14s ease;
+  box-shadow: 0 2px 0 rgba(69, 26, 3, 0.22);
+}
+
+.biome-pill:active {
+  transform: translateY(1px);
+}
+
+.biome-pill-title {
+  font-size: 14px;
+  font-weight: 800;
+  line-height: 1.15;
+  white-space: nowrap;
+}
+
+.biome-pill-tag {
+  font-size: 11px;
+  font-weight: 700;
+  opacity: 0.85;
+  line-height: 1.1;
+}
+
+.biome-pill-best {
+  margin-top: 2px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: #FEF08A;
+  color: #92400E;
+  font-size: 10px;
+  font-weight: 800;
+  line-height: 1.2;
+}
+
+.biome-pill.is-selected {
+  transform: translateY(-2px);
+}
+
+.biome-pill.is-selected[data-biome="sunny"] {
+  background: #FEF3C7;
+  border: 3px solid #F59E0B;
+  color: #78350F;
+  box-shadow: 0 4px 0 #D97706;
+}
+
+.biome-pill.is-selected[data-biome="glacier"] {
+  background: #E0F2FE;
+  border: 3px solid #0284C7;
+  color: #0C4A6E;
+  box-shadow: 0 4px 0 #0369A1;
+}
+
+.biome-pill.is-selected[data-biome="swamp"] {
+  background: #ECFCCB;
+  border: 3px solid #65A30D;
+  color: #365314;
+  box-shadow: 0 4px 0 #4D7C0F;
+}
+
+.biome-pill.is-selected[data-biome="volcano"] {
+  background: #FEE2E2;
+  border: 3px solid #DC2626;
+  color: #7F1D1D;
+  box-shadow: 0 4px 0 #B91C1C;
+}
+
+/* Biome Sky Gradients for in-game backdrop */
+.game-bg-gradient[data-biome="sunny"] {
+  background: linear-gradient(180deg, #1E88E5 0%, #4FC3F7 52%, #FEF08A 100%);
+}
+
+.game-bg-gradient[data-biome="glacier"] {
+  background: linear-gradient(180deg, #0C4A6E 0%, #38BDF8 54%, #E0F2FE 100%);
+}
+
+.game-bg-gradient[data-biome="swamp"] {
+  background: linear-gradient(180deg, #052E16 0%, #166534 55%, #A3E635 100%);
+}
+
+.game-bg-gradient[data-biome="volcano"] {
+  background: linear-gradient(180deg, #450A0A 0%, #9A3412 56%, #FDBA74 100%);
+}
+
+/* Top bar left group + read-only Biome HUD Pill */
+.top-bar-left {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.biome-hud-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: #FFFBEB;
+  border: 2px solid #F59E0B;
+  color: #78350F;
+  font-size: 12px;
+  font-weight: 800;
+  line-height: 1.1;
+  white-space: nowrap;
+  pointer-events: none;
+  box-shadow: 0 2px 0 rgba(69, 26, 3, 0.2);
+}
+
+.biome-hud-pill[data-biome="sunny"] {
+  border-color: #F59E0B;
+  color: #78350F;
+}
+
+.biome-hud-pill[data-biome="glacier"] {
+  border-color: #0284C7;
+  color: #0C4A6E;
+}
+
+.biome-hud-pill[data-biome="swamp"] {
+  border-color: #65A30D;
+  color: #365314;
+}
+
+.biome-hud-pill[data-biome="volcano"] {
+  border-color: #DC2626;
+  color: #7F1D1D;
+}
+
+.portrait-biome-pill {
+  padding: 4px 8px;
+  font-size: 11px;
+}
+
+/* iPhone Landscape (844x390) zero-scroll / zero-clipping compact layout */
+@media (max-height: 500px) {
+  .title-content {
+    gap: 8px;
+  }
+
+  .wordmark {
+    font-size: 30px;
+  }
+
+  .wordmark-dino canvas {
+    width: 44px !important;
+    height: 44px !important;
+  }
+
+  .biome-selector {
+    gap: 6px;
+    max-width: 520px;
+  }
+
+  .biome-pill {
+    min-height: 44px;
+    padding: 4px 6px;
+    border-radius: 12px;
+  }
+
+  .biome-pill-title {
+    font-size: 12px;
+  }
+
+  .biome-pill-tag {
+    font-size: 10px;
+  }
+
+  .biome-pill-best {
+    display: none;
+  }
+
+  .mode-card {
+    padding: 10px 14px;
+  }
+
+  .mode-art canvas {
+    width: 76px !important;
+    height: 76px !important;
+  }
+}
+
+/* iPhone Portrait (390x844) 2x2 chunky biome touch grid */
+@media (max-width: 480px) {
+  .biome-selector {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+    max-width: 340px;
+  }
+
+  .biome-pill {
+    min-height: 52px;
+  }
+}
+
+/* Collapse portrait biome pill to emoji-only on very narrow screens (< 360px) */
+@media (max-width: 360px) {
+  .portrait-biome-pill .biome-hud-name {
+    display: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .biome-pill {
+    transition: none;
+  }
+}

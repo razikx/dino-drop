@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from 'react';
-import { DINO_TIERS, RUMBLE_TREX_CHARGES, type HudSnapshot } from '../game/config';
+import { DINO_TIERS, RUMBLE_TREX_CHARGES, getBiomeConfig, type HudSnapshot } from '../game/config';
 import { DinoIconCanvas } from './DinoIconCanvas';
 
 interface GameHUDProps {
@@ -77,6 +77,7 @@ export function GameHUD({
   onToggleMeteor,
 }: GameHUDProps) {
   const [showPortraitEvo, setShowPortraitEvo] = useState(false);
+  const biomeCfg = getBiomeConfig(hud.biome);
 
   const isTargetingMeteor = hud.inputMode === 'TARGETING_METEOR';
   const rumbleReady =
@@ -89,21 +90,39 @@ export function GameHUD({
 
   return (
     <div className="game-layout">
-      <div className="game-bg-gradient" aria-hidden="true" />
+      <div className="game-bg-gradient" data-biome={hud.biome} aria-hidden="true" />
 
       {/* Top Corner Floating Controls (Landscape) + Compact Top Bar (Portrait) */}
       <header className="top-bar">
-        <button
-          type="button"
-          className="wood-circle-btn"
-          onClick={hud.phase === 'PAUSED' ? onResume : onPause}
-          aria-label={hud.phase === 'PAUSED' ? 'Resume game' : 'Pause game'}
-        >
-          <span className="btn-icon">{hud.phase === 'PAUSED' ? '▶' : '⏸'}</span>
-        </button>
+        <div className="top-bar-left">
+          <button
+            type="button"
+            className="wood-circle-btn"
+            onClick={hud.phase === 'PAUSED' ? onResume : onPause}
+            aria-label={hud.phase === 'PAUSED' ? 'Resume game' : 'Pause game'}
+          >
+            <span className="btn-icon">{hud.phase === 'PAUSED' ? '▶' : '⏸'}</span>
+          </button>
+          <span
+            className="biome-hud-pill landscape-only"
+            data-biome={hud.biome}
+            aria-label={`Active biome: ${biomeCfg.name}`}
+          >
+            <span aria-hidden="true">{biomeCfg.icon}</span>
+            <span className="biome-hud-name">{biomeCfg.name}</span>
+          </span>
+        </div>
 
-        {/* Portrait-only compact Score & Next Nest */}
+        {/* Portrait-only compact Score, Biome & Next Nest */}
         <div className="portrait-top-center">
+          <span
+            className="biome-hud-pill portrait-biome-pill"
+            data-biome={hud.biome}
+            aria-label={`Active biome: ${biomeCfg.name}`}
+          >
+            <span aria-hidden="true">{biomeCfg.icon}</span>
+            <span className="biome-hud-name">{biomeCfg.name}</span>
+          </span>
           <div className="portrait-score-pill">
             <span className="portrait-score-val tabular">{hud.score}</span>
             <span className="portrait-best-val tabular">🏆 {hud.bestScore}</span>
@@ -115,7 +134,7 @@ export function GameHUD({
             disabled={!hud.canSwap}
             aria-label="Swap with next dinosaur"
           >
-            <DinoIconCanvas tier={hud.nextTier} size={42} />
+            <DinoIconCanvas tier={hud.nextTier} special={hud.nextSpecial} size={42} />
             <span className="mini-swap-badge" aria-hidden="true">⇄</span>
           </button>
         </div>
@@ -171,7 +190,7 @@ export function GameHUD({
           >
             <span className="nest-label">NEXT</span>
             <div className="nest-visual">
-              <DinoIconCanvas tier={hud.nextTier} size={64} />
+              <DinoIconCanvas tier={hud.nextTier} special={hud.nextSpecial} size={64} />
               <div className="nest-twigs" aria-hidden="true" />
             </div>
             <span className="nest-swap-chip" aria-hidden="true">⇄</span>

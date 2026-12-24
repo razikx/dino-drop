@@ -1,4 +1,4 @@
-const CACHE_NAME = 'dino-drop-v2';
+const CACHE_NAME = 'dino-drop-v3';
 const CORE_ASSETS = [
   './',
   './index.html',

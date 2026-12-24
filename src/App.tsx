@@ -4,7 +4,7 @@ import { GameOverModal } from './components/GameOverModal';
 import { StickerBook } from './components/StickerBook';
 import { TitleScreen } from './components/TitleScreen';
 import { AudioManager } from './game/audio';
-import { CANVAS_HEIGHT, CANVAS_WIDTH, type GameMode, type HudSnapshot } from './game/config';
+import { CANVAS_HEIGHT, CANVAS_WIDTH, type BiomeId, type GameMode, type HudSnapshot } from './game/config';
 import { GameEngine } from './game/engine';
 import { CanvasRenderer } from './game/renderer';
 import { observeResize } from './game/observeResize';
@@ -38,12 +38,18 @@ export function App() {
       mode: 'trex',
       phase: 'TITLE',
       inputMode: 'AIMING',
+      biome: initialStorage.getSelectedBiome(),
       score: 0,
       bestScore: initialStorage.getBestScore(),
+      biomeBestScore: initialStorage.getBiomeBestScore(initialStorage.getSelectedBiome()),
+      bestScoresByBiome: initialStorage.getBestScoresByBiome(),
       isNewBest: false,
+      isNewBiomeBest: false,
       highestTierThisRun: 1,
       nextTier: 2,
+      nextSpecial: 'none',
       activeTier: 1,
+      activeSpecial: 'none',
       canSwap: false,
       rumbleCharges: 3,
       rumbleCooldownSec: 0,
@@ -113,6 +119,11 @@ export function App() {
   const handleUnlockAudio = useCallback(() => {
     audioRef.current?.playUnlock();
     setAudioUnlocked(true);
+  }, []);
+
+  const handleSelectBiome = useCallback((biome: BiomeId) => {
+    audioRef.current?.unlock();
+    engineRef.current?.setBiome(biome);
   }, []);
 
   const handleSelectMode = useCallback((mode: GameMode) => {
@@ -218,9 +229,12 @@ export function App() {
         <TitleScreen
           audioUnlocked={audioUnlocked}
           bestScore={hud.bestScore}
+          selectedBiome={hud.biome}
+          bestScoresByBiome={hud.bestScoresByBiome}
           unlockedCount={hud.unlockedTiers.length}
           muted={hud.muted}
           onUnlockAudio={handleUnlockAudio}
+          onSelectBiome={handleSelectBiome}
           onSelectMode={handleSelectMode}
           onOpenStickerBook={handleOpenStickerBook}
           onToggleMute={handleToggleMute}
